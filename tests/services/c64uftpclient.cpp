@@ -4,7 +4,7 @@
 #include <QFileInfo>
 
 C64UFtpClient::C64UFtpClient(QObject *parent)
-    : QObject(parent)
+    : IFtpClient(parent)
 {
 }
 
