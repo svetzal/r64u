@@ -72,6 +72,21 @@ open build/r64u.app  # macOS
 
 The `build_test.sh` script handles configure, build, and test execution with formatted output and summary.
 
+## GitHub Builds
+
+GitHub builds once a day, at 07:17 UTC (`.github/workflows/build.yml`), and never
+on a push: a build of every platform takes over an hour. Test with local builds,
+and do not wait for GitHub before moving on.
+
+- The nightly builds the newest version tag if that has no release yet, and
+  publishes it. Otherwise it builds the latest commit of `main`, or nothing if
+  the last successful build was of that commit.
+- It is the only check that the code compiles on Linux and Windows. It does not
+  run the tests. At the start of a session, look at the last one
+  (`gh run list --limit 3`) and fix it first if it failed.
+- GitHub switches scheduled builds off after 60 days without a commit; turn them
+  back on with `gh workflow enable build.yml`.
+
 ## Quality Gates
 
 Always cap build parallelism (`-j 4`). The generator is Unix Makefiles, where a bare `--parallel` or `make -j` runs unlimited jobs and exhausts memory on a full rebuild.
@@ -214,12 +229,16 @@ This version automatically propagates to:
    git push origin vX.Y.Z
    ```
 
-The tag push triggers the GitHub Actions workflow which:
+The tag does not start a build. The next nightly (see [GitHub Builds](#github-builds))
+builds the tagged commit instead of the latest one, and:
 - Builds for all platforms (macOS, Linux, Windows)
 - Signs and notarizes the macOS DMG
 - Creates DEB/RPM packages for Linux
 - Creates NSIS installer and ZIP for Windows
 - Publishes all artifacts as a GitHub Release
+
+If that fails, every following nightly tries again until the newest tag has a
+release. To release without waiting for the night: `gh workflow run build.yml`.
 
 ### Version Numbering Convention
 

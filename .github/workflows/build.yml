@@ -1,25 +1,75 @@
 name: Build
 
+# One build a day, because a full build of every platform takes over an hour.
+# Day-to-day testing happens with local builds. A version tag does not start a
+# build: the next nightly builds the tagged commit and publishes the release.
 on:
-  push:
-    branches: [main]
-    tags: ['v*']
-  pull_request:
-    branches: [main]
+  schedule:
+    - cron: '17 7 * * *'  # 02:17 Eastern Standard Time
+  workflow_dispatch:       # for a build or release that cannot wait until then
 
-# A newer push to the same branch supersedes older runs, so cancel them rather
-# than letting them hold scarce (macOS) runners. Tag builds publish releases
-# and are never cancelled.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
 
 env:
   QT_VERSION: '6.11.2'
   BUILD_TYPE: Release
 
 jobs:
+  # Decides what to build: the newest version tag if it has no release yet,
+  # otherwise the latest commit, unless the previous nightly already built it.
+  plan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      build: ${{ steps.plan.outputs.build }}
+      sha: ${{ steps.plan.outputs.sha }}
+      release_tag: ${{ steps.plan.outputs.release_tag }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Plan
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          BUILD=true
+          SHA=$GITHUB_SHA
+          RELEASE_TAG=
+          # These stop the job if GitHub does not answer, rather than have it
+          # take a released version for an unreleased one.
+          NEWEST_TAG=$(git tag --list 'v*' --sort=-version:refname | sed -n 1p)
+          RELEASED=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | select(.draft | not) | .tag_name')
+          LAST_BUILT=$(gh run list --workflow build.yml --branch main --status success --limit 1 --json headSha --jq '.[].headSha')
+
+          if [ -n "$NEWEST_TAG" ] && ! grep -qxF "$NEWEST_TAG" <<< "$RELEASED"; then
+            RELEASE_TAG=$NEWEST_TAG
+            SHA=$(git rev-list -n 1 "$NEWEST_TAG")
+            SUMMARY="Releasing $RELEASE_TAG ($SHA)"
+          elif [ "$GITHUB_EVENT_NAME" = schedule ] && [ "$LAST_BUILT" = "$SHA" ]; then
+            BUILD=false
+            SUMMARY="Nothing new since the last build ($SHA)"
+          else
+            SUMMARY="Building $SHA, without a release"
+          fi
+
+          echo "$SUMMARY" | tee -a "$GITHUB_STEP_SUMMARY"
+          {
+            echo "build=$BUILD"
+            echo "sha=$SHA"
+            echo "release_tag=$RELEASE_TAG"
+          } >> "$GITHUB_OUTPUT"
+
   build:
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -67,6 +117,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
 
       - name: Install Qt
         uses: jurplel/install-qt-action@v4.3.1
@@ -238,7 +290,7 @@ jobs:
           codesign --verify --verbose=2 "$DMG_FILE"
 
       - name: Notarize DMG (macOS)
-        if: runner.os == 'macOS' && steps.codesign.outputs.has_certificate == 'true' && startsWith(github.ref, 'refs/tags/v')
+        if: runner.os == 'macOS' && steps.codesign.outputs.has_certificate == 'true' && needs.plan.outputs.release_tag != ''
         env:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
@@ -471,8 +523,8 @@ jobs:
           if-no-files-found: error
 
   release:
-    needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [plan, build]
+    if: needs.plan.outputs.release_tag != ''
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -491,6 +543,7 @@ jobs:
       - name: Create Release
         uses: softprops/action-gh-release@v3.0.3
         with:
+          tag_name: ${{ needs.plan.outputs.release_tag }}
           files: |
             artifacts/**/*.dmg
             artifacts/**/*.AppImage
