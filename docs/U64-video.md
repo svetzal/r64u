@@ -80,6 +80,8 @@ Control commands are sent via TCP to port 64 on the C64 Ultimate device. Command
 2. Send the appropriate command bytes
 3. Close the connection (no response is expected)
 
+The device streams only through its wired Ethernet port, never over Wi-Fi. It does not report a refused start: a stream that cannot start looks the same as one that is about to, except that no UDP packets follow.
+
 ### Command Format
 
 Commands have the following structure:

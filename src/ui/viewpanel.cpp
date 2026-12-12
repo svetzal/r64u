@@ -255,6 +255,9 @@ void ViewPanel::updatePlaceholder()
               << tr("CONNECT TO THE ULTIMATE TO VIEW ITS SCREEN.");
     } else if (streamState_ == StreamState::Starting) {
         lines << tr("STARTING STREAM...");
+    } else if (streamState_ == StreamState::NoVideo) {
+        lines << noVideoExplanation_.toUpper() << QString()
+              << tr("PRESS START STREAM TO TRY AGAIN.");
     } else {
         lines << tr("NOT STREAMING.") << QString() << tr("PRESS START STREAM TO WATCH THE C64.");
     }
@@ -306,6 +309,8 @@ void ViewPanel::setStreamingService(StreamingService *manager)
             &ViewPanel::onStreamingStarted);
     connect(streamingService_, &StreamingService::streamingStopped, this,
             &ViewPanel::onStreamingStopped);
+    connect(streamingService_, &StreamingService::noVideoArrived, this,
+            &ViewPanel::onNoVideoArrived);
     connect(streamingService_, &StreamingService::videoFormatDetected, this,
             &ViewPanel::onVideoFormatDetected);
     connect(streamingService_, &StreamingService::statusMessage, this,
@@ -371,6 +376,10 @@ void ViewPanel::updateActions()
 void ViewPanel::onConnectionStateChanged()
 {
     updateActions();
+    if (streamState_ == StreamState::NoVideo) {
+        // The explanation was about the connection that just changed
+        streamState_ = StreamState::Idle;
+    }
     updatePlaceholder();
 
     bool canOperate = deviceConnection_ && deviceConnection_->canPerformOperations();
@@ -454,7 +463,7 @@ void ViewPanel::onStopStreaming()
     }
 }
 
-void ViewPanel::onStreamingStarted(const QString &targetHost)
+void ViewPanel::onStreamingStarted()
 {
     startStreamAction_->setEnabled(false);
     stopStreamAction_->setEnabled(true);
@@ -463,7 +472,7 @@ void ViewPanel::onStreamingStarted(const QString &targetHost)
     if (statsAction_) {
         statsAction_->setEnabled(true);
     }
-    setStreamStatusText(tr("Starting stream to %1...").arg(targetHost));
+    setStreamStatusText(tr("Waiting for video..."));
     streamState_ = StreamState::Starting;
     updatePlaceholder();
 }
@@ -506,6 +515,13 @@ void ViewPanel::onStreamingStopped()
     }
     setStreamStatusText(tr("Not streaming"));
     streamState_ = StreamState::Idle;
+    updatePlaceholder();
+}
+
+void ViewPanel::onNoVideoArrived(const QString &explanation)
+{
+    streamState_ = StreamState::NoVideo;
+    noVideoExplanation_ = explanation;
     updatePlaceholder();
 }
 

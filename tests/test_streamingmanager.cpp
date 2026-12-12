@@ -26,10 +26,12 @@
 #include "services/streamcontrolservice.h"
 #include "services/streamingservice.h"
 #include "services/videorecordingservice.h"
+#include "ui/videodisplaywidget.h"
 #include "ui/viewpanel.h"
 
 #include <QElapsedTimer>
 #include <QHostAddress>
+#include <QLabel>
 #include <QNetworkAddressEntry>
 #include <QNetworkInterface>
 #include <QSignalSpy>
@@ -89,6 +91,16 @@ private:
             owned->setParent(service);
         }
         return service;
+    }
+
+    /// Helper: runs the event loop until every timer already due has fired.
+    static void fireDueTimers()
+    {
+        QTimer marker;
+        marker.setSingleShot(true);
+        QSignalSpy markerFired(&marker, &QTimer::timeout);
+        marker.start(0ms);
+        QTRY_COMPARE(markerFired.count(), 1);
     }
 
 private slots:
@@ -466,6 +478,159 @@ private slots:
 
         QCOMPARE(errorHandlerMessages.count(), 0);
         delete errorHandler;
+    }
+
+    // =========================================================================
+    // No video after a start — the device refuses streams without saying so
+    // =========================================================================
+
+    void testNoVideo_whenWaitExpires_stopsAndReportsOneWarning()
+    {
+        QSignalSpy reports(manager_, &IErrorEmitter::errorReported);
+        QSignalSpy stopped(manager_, &StreamingService::streamingStopped);
+        manager_->setVideoWaitTimeout(0ms);
+        QVERIFY(manager_->openStreams(QStringLiteral("192.168.1.10")));
+
+        fireDueTimers();
+        fireDueTimers();
+
+        QVERIFY(!manager_->isStreaming());
+        QCOMPARE(stopped.count(), 1);
+        QCOMPARE(mockControl_->mockStopAllStreamsCallCount(), 1);
+        QCOMPARE(reports.count(), 1);
+        QCOMPARE(reports.first().at(0).value<ErrorCategory>(), ErrorCategory::Connection);
+        QCOMPARE(reports.first().at(1).value<ErrorSeverity>(), ErrorSeverity::Warning);
+        const QString details = reports.first().at(3).toString();
+        for (const char *expected : {"No video", "wired Ethernet", "Wi-Fi", "firewall"}) {
+            QVERIFY2(details.contains(QLatin1String(expected)), qPrintable(details));
+        }
+    }
+
+    void testNoVideo_formatDetectedInTime_keepsStreaming()
+    {
+        QSignalSpy reports(manager_, &IErrorEmitter::errorReported);
+        manager_->setVideoWaitTimeout(0ms);
+        QVERIFY(manager_->openStreams(QStringLiteral("192.168.1.10")));
+        mockVideo_->mockEmitFormatDetected(IVideoStreamReceiverService::VideoFormat::PAL);
+
+        fireDueTimers();
+
+        QVERIFY(manager_->isStreaming());
+        QCOMPARE(reports.count(), 0);
+    }
+
+    void testNoVideo_frameReceivedInTime_keepsStreaming()
+    {
+        QSignalSpy reports(manager_, &IErrorEmitter::errorReported);
+        manager_->setVideoWaitTimeout(0ms);
+        QVERIFY(manager_->openStreams(QStringLiteral("192.168.1.10")));
+        mockVideo_->mockEmitFrameReady();
+
+        fireDueTimers();
+
+        QVERIFY(manager_->isStreaming());
+        QCOMPARE(reports.count(), 0);
+    }
+
+    void testNoVideo_stoppedWhileWaiting_reportsNothing()
+    {
+        QSignalSpy reports(manager_, &IErrorEmitter::errorReported);
+        QSignalSpy stopped(manager_, &StreamingService::streamingStopped);
+        manager_->setVideoWaitTimeout(0ms);
+        QVERIFY(manager_->openStreams(QStringLiteral("192.168.1.10")));
+        manager_->stopStreaming();
+
+        fireDueTimers();
+
+        QCOMPARE(reports.count(), 0);
+        QCOMPARE(stopped.count(), 1);
+    }
+
+    void testNoVideo_startCommandFailedWhileWaiting_reportsNoMissingVideo()
+    {
+        QSignalSpy noVideo(manager_, &StreamingService::noVideoArrived);
+        manager_->setVideoWaitTimeout(0ms);
+        QVERIFY(manager_->openStreams(QStringLiteral("192.168.1.10")));
+        mockControl_->mockEmitCommandFailed(QStringLiteral("start video stream"),
+                                            QStringLiteral("Connection refused"));
+
+        fireDueTimers();
+
+        QVERIFY(!manager_->isStreaming());
+        QCOMPARE(noVideo.count(), 0);
+    }
+
+    void testNoVideo_destroyedWhileWaiting_notifiesNothing()
+    {
+        auto *service = makeServiceOwning(new MockStreamControlService());
+        int notifications = 0;
+        connect(service, &IErrorEmitter::errorReported, this,
+                [&notifications]() { ++notifications; });
+        connect(service, &StreamingService::streamingStopped, this,
+                [&notifications]() { ++notifications; });
+        connect(service, &StreamingService::noVideoArrived, this,
+                [&notifications]() { ++notifications; });
+        service->setVideoWaitTimeout(0ms);
+        QVERIFY(service->openStreams(QStringLiteral("192.168.1.10")));
+
+        delete service;
+        fireDueTimers();
+
+        QCOMPARE(notifications, 0);
+    }
+
+    void testNoVideo_viewPanelKeepsExplanationUntilNextStartOrConnectionChange()
+    {
+        makeConnected();
+        ErrorHandler errorHandler(nullptr);
+        ViewPanel panel(conn_, &errorHandler);
+        panel.setStreamingService(manager_);
+        auto *video = panel.findChild<VideoDisplayWidget *>();
+        QVERIFY(video != nullptr);
+        const auto screen = [video]() { return video->placeholderLines().join(QLatin1Char(' ')); };
+        manager_->setVideoWaitTimeout(0ms);
+
+        QVERIFY(manager_->openStreams(QStringLiteral("192.168.1.10")));
+        QVERIFY(screen().contains(QStringLiteral("STARTING STREAM...")));
+        fireDueTimers();
+
+        QVERIFY2(screen().contains(QStringLiteral("NO VIDEO ARRIVED")), qPrintable(screen()));
+        QVERIFY2(screen().contains(QStringLiteral("WIRED ETHERNET")), qPrintable(screen()));
+        QVERIFY(!screen().contains(QStringLiteral("NOT STREAMING.")));
+        for (const QString &line : video->placeholderLines()) {
+            QVERIFY2(line.size() <= 40, qPrintable(line));
+        }
+
+        QVERIFY(manager_->openStreams(QStringLiteral("192.168.1.10")));
+        QVERIFY(!screen().contains(QStringLiteral("NO VIDEO ARRIVED")));
+        mockVideo_->mockEmitFormatDetected(IVideoStreamReceiverService::VideoFormat::PAL);
+        manager_->stopStreaming();
+        QVERIFY(screen().contains(QStringLiteral("NOT STREAMING.")));
+
+        QVERIFY(manager_->openStreams(QStringLiteral("192.168.1.10")));
+        fireDueTimers();
+        QVERIFY(screen().contains(QStringLiteral("NO VIDEO ARRIVED")));
+        conn_->disconnectFromDevice();
+        makeConnected();
+        QVERIFY(screen().contains(QStringLiteral("NOT STREAMING.")));
+    }
+
+    void testStreamingStarted_statusDoesNotShowThisComputersAddress()
+    {
+        makeConnected();
+        ErrorHandler errorHandler(nullptr);
+        ViewPanel panel(conn_, &errorHandler);
+        panel.setStreamingService(manager_);
+
+        QVERIFY(manager_->openStreams(QStringLiteral("192.168.1.10")));
+
+        bool waiting = false;
+        for (const QLabel *label : panel.findChildren<QLabel *>()) {
+            QVERIFY2(!label->text().contains(QStringLiteral("192.168.1.10")),
+                     qPrintable(label->text()));
+            waiting = waiting || label->text().contains(QStringLiteral("Waiting for video..."));
+        }
+        QVERIFY(waiting);
     }
 
     // =========================================================================

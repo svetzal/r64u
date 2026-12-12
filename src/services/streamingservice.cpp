@@ -38,15 +38,26 @@ StreamingService::StreamingService(DeviceConnectionManager *connection,
       videoReceiver_(videoReceiver), audioReceiver_(audioReceiver), audioPlayback_(audioPlayback),
       keyboardInput_(keyboardInput), networkProvider_(networkProvider),
       concreteVideoReceiver_(qobject_cast<VideoStreamReceiverService *>(videoReceiver)),
-      concreteAudioReceiver_(qobject_cast<AudioStreamReceiverService *>(audioReceiver))
+      concreteAudioReceiver_(qobject_cast<AudioStreamReceiverService *>(audioReceiver)),
+      videoWaitTimer_(new QTimer(this))
 {
     Q_ASSERT(deviceConnection_ && "DeviceConnectionManager is required");
+
+    videoWaitTimer_->setSingleShot(true);
+    videoWaitTimer_->setInterval(DefaultVideoWaitTimeout);
+    connect(videoWaitTimer_, &QTimer::timeout, this, &StreamingService::onVideoWaitExpired);
 
     // Connect video receiver format detection
     connect(videoReceiver_, &IVideoStreamReceiverService::formatDetected, this,
             [this](IVideoStreamReceiverService::VideoFormat format) {
                 onVideoFormatDetected(static_cast<int>(format));
             });
+
+    // Either signal proves that video is getting through
+    connect(videoReceiver_, &IVideoStreamReceiverService::formatDetected, videoWaitTimer_,
+            &QTimer::stop);
+    connect(videoReceiver_, &IVideoStreamReceiverService::frameReady, videoWaitTimer_,
+            &QTimer::stop);
 
     // Connect audio receiver to playback
     connect(audioReceiver_, &IAudioStreamReceiverService::samplesReady, audioPlayback_,
@@ -169,6 +180,11 @@ bool StreamingService::startStreaming()
 
     LOG_VERBOSE() << "StreamingService::startStreaming: Local IP for streaming:" << targetHost;
 
+    return openStreams(targetHost);
+}
+
+bool StreamingService::openStreams(const QString &targetHost)
+{
     // Start UDP receivers
     if (!videoReceiver_->bind()) {
         const QString msg = tr("Failed to bind video receiver port.");
@@ -196,8 +212,8 @@ bool StreamingService::startStreaming()
     }
 
     // Send stream start commands to the device
-    LOG_VERBOSE() << "StreamingService::startStreaming: Sending stream commands to device"
-                  << deviceHost << "- target:" << targetHost
+    LOG_VERBOSE() << "StreamingService::openStreams: Sending stream commands to device"
+                  << streamControl_->host() << "- target:" << targetHost
                   << "video port:" << VideoStreamReceiverService::DefaultPort
                   << "audio port:" << AudioStreamReceiverService::DefaultPort;
     streamControl_->startAllStreams(targetHost, VideoStreamReceiverService::DefaultPort,
@@ -210,6 +226,8 @@ bool StreamingService::startStreaming()
     if (diagnostics_) {
         diagnostics_->setEnabled(true);
     }
+
+    videoWaitTimer_->start();
 
     emit streamingStarted(targetHost);
 
@@ -249,8 +267,27 @@ bool StreamingService::stopStreamingBeforeExit(std::chrono::milliseconds timeout
     return settled;
 }
 
+void StreamingService::setVideoWaitTimeout(std::chrono::milliseconds timeout)
+{
+    videoWaitTimer_->setInterval(timeout);
+}
+
+void StreamingService::onVideoWaitExpired()
+{
+    const QString explanation =
+        tr("No video arrived from the device. The Ultimate streams only over its wired Ethernet "
+           "port, not Wi-Fi. A firewall on this computer may also block the video.");
+
+    stopStreaming();
+    emit noVideoArrived(explanation);
+    emit errorReported(ErrorCategory::Connection, ErrorSeverity::Warning, tr("Streaming Error"),
+                       explanation);
+}
+
 void StreamingService::releaseStreamingResources()
 {
+    videoWaitTimer_->stop();
+
     // Disable diagnostics collection
     if (diagnostics_) {
         diagnostics_->setEnabled(false);

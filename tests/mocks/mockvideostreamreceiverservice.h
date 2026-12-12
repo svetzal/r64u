@@ -39,6 +39,7 @@ public:
     void mockSetBindResult(bool result) { bindResult_ = result; }
     void mockSetIsActive(bool active) { isActive_ = active; }
     void mockEmitFormatDetected(VideoFormat format) { emit formatDetected(format); }
+    void mockEmitFrameReady() { emit frameReady(QByteArray(), 0, VideoFormat::PAL); }
 
     [[nodiscard]] int mockBindCallCount() const { return bindCalled_; }
     [[nodiscard]] int mockCloseCallCount() const { return closeCalled_; }

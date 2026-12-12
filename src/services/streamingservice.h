@@ -17,6 +17,7 @@ class VideoStreamReceiverService;
 class AudioStreamReceiverService;
 class KeyboardInputService;
 class StreamingDiagnosticsService;
+class QTimer;
 
 /**
  * @brief Service for C64 Ultimate streaming.
@@ -49,6 +50,9 @@ class StreamingService : public IErrorEmitter
     Q_OBJECT
 
 public:
+    /// How long a started stream may go without video before it is given up.
+    static constexpr std::chrono::milliseconds DefaultVideoWaitTimeout{5000};
+
     /**
      * @brief Constructs a streaming manager with injected dependencies.
      *
@@ -103,7 +107,9 @@ public:
      * @brief Starts video and audio streaming.
      *
      * Binds UDP receivers, starts audio playback, and sends stream
-     * start commands to the device.
+     * start commands to the device. The device never confirms the commands, so
+     * if no video arrives within the video wait timeout the stream is stopped,
+     * noVideoArrived() is emitted and one warning is reported.
      *
      * @return true if streaming started successfully, false on error.
      */
@@ -129,6 +135,12 @@ public:
      * @return true if every command settled (delivered or failed) in time.
      */
     bool stopStreamingBeforeExit(std::chrono::milliseconds timeout);
+
+    /**
+     * @brief Overrides how long to wait for the first video after a start.
+     * @param timeout Wait applied from the next start on (default: DefaultVideoWaitTimeout).
+     */
+    void setVideoWaitTimeout(std::chrono::milliseconds timeout);
 
     /**
      * @brief Returns the stream control client.
@@ -185,6 +197,15 @@ signals:
     void streamingStopped();
 
     /**
+     * @brief Emitted after streamingStopped() when a stream was given up for lack of video.
+     *
+     * Lets a display keep the explanation on screen. It is not an error path of
+     * its own: the same failure is reported to the user through errorReported().
+     * @param explanation User-facing text naming the likely causes.
+     */
+    void noVideoArrived(const QString &explanation);
+
+    /**
      * @brief Emitted when video format is detected.
      * @param format Format identifier (0=unknown, 1=PAL, 2=NTSC).
      */
@@ -206,6 +227,12 @@ private:
     friend class TestStreamingService;
 
     [[nodiscard]] QString findLocalHostForDevice() const;
+
+    /// Opens the receivers and playback and asks the device to stream to @p targetHost.
+    bool openStreams(const QString &targetHost);
+
+    /// Gives up on a started stream that has shown no video.
+    void onVideoWaitExpired();
 
     /// Sends the device stop commands and closes receivers and playback. Emits nothing.
     void releaseStreamingResources();
@@ -229,6 +256,9 @@ private:
 
     // Owned streaming services (created by createDefault)
     StreamingDiagnosticsService *diagnostics_ = nullptr;
+
+    /// Runs from a start until the first video arrives or streaming stops.
+    QTimer *videoWaitTimer_ = nullptr;
 
     // State
     bool isStreaming_ = false;

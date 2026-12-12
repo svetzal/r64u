@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Streams that never start** - when no video arrives within five seconds of starting a stream, r64u stops waiting and the View screen explains why: the Ultimate streams only over its wired Ethernet port, not Wi-Fi, and a firewall on this computer may also block the video ([#6](https://github.com/svetzal/r64u/issues/6))
+- The stream status says "Waiting for video..." instead of showing this computer's own address, which looked like the wrong device
+
 ## [0.12.0] - 2026-09-27
 
 ### Added

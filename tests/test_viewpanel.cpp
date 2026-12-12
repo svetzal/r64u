@@ -410,8 +410,7 @@ private slots:
         auto *video = panel.findChild<VideoDisplayWidget *>();
         QVERIFY(video != nullptr);
 
-        QMetaObject::invokeMethod(&panel, "onStreamingStarted",
-                                  Q_ARG(QString, QStringLiteral("10.0.0.5")));
+        QMetaObject::invokeMethod(&panel, "onStreamingStarted");
         // Still disconnected: the connection state wins over the stream state
         QVERIFY(video->placeholderLines().contains(QStringLiteral("NO DEVICE CONNECTED.")));
 
