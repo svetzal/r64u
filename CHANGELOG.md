@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Your keyboard is the C64's keyboard** - in the View screen, keys now go down and up on the C64 as you press and release them, so games that read the keyboard work, keys can be held, and held keys repeat as they do on a C64; this needs a C64 Ultimate or Ultimate 64 with firmware that has the `machine:input` command, while older firmware and cartridges keep working as before, for BASIC and programs like it only
+- Keys for what a modern keyboard lacks: Esc is RUN/STOP (in full screen it still leaves full screen), Page Up is RESTORE, Control is CTRL, and Alt or Option is the Commodore key; `£` types a pound sign, as `\` already did
+- Held keys are let go on the C64 when the View screen loses the keyboard, streaming stops, the device disconnects or r64u quits
+
+### Fixed
+- Fast typing in the View screen no longer loses keys
+- A key press that does not reach the C64 is reported once, instead of again for every key
+
 ## [0.13.0] - 2026-12-12
 
 ### Added

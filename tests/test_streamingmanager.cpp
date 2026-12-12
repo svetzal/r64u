@@ -31,6 +31,7 @@
 #include <QAction>
 #include <QElapsedTimer>
 #include <QHostAddress>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QNetworkAddressEntry>
 #include <QNetworkInterface>
@@ -40,6 +41,7 @@
 #include <QtTest>
 
 #include <chrono>
+#include <functional>
 #include <initializer_list>
 
 using namespace std::chrono_literals;
@@ -92,6 +94,13 @@ private:
             owned->setParent(service);
         }
         return service;
+    }
+
+    /// Helper: presses the A key while the video has focus.
+    void pressKeyA()
+    {
+        QKeyEvent press(QEvent::KeyPress, Qt::Key_A, Qt::NoModifier, QStringLiteral("a"));
+        keyboardService_->handleKeyPress(&press);
     }
 
     /// Helper: runs the event loop until every timer already due has fired.
@@ -748,6 +757,76 @@ private slots:
     }
 
     // =========================================================================
+    // Keys held on the C64
+    // =========================================================================
+
+    void testStopStreaming_releasesHeldKeys()
+    {
+        // No waiting between requests
+        keyboardService_->setScheduler(
+            [](std::chrono::milliseconds, const std::function<void()> &callback) { callback(); });
+        manager_->isStreaming_ = true;
+        pressKeyA();
+        mockRest_->mockEmitInputEventsSent();
+
+        manager_->stopStreaming();
+
+        QCOMPARE(mockRest_->mockTakeInputRequests(), QStringList({"+a", "-a"}));
+    }
+
+    void testDeviceDisconnected_releasesHeldKeys()
+    {
+        keyboardService_->setScheduler(
+            [](std::chrono::milliseconds, const std::function<void()> &callback) { callback(); });
+        makeConnected();
+        pressKeyA();
+        mockRest_->mockEmitInputEventsSent();
+
+        conn_->disconnectFromDevice();
+
+        QCOMPARE(mockRest_->mockTakeInputRequests(), QStringList({"+a", "-a"}));
+    }
+
+    void testDeviceReconnected_triesKeyEventsAgain()
+    {
+        keyboardService_->setScheduler(
+            [](std::chrono::milliseconds, const std::function<void()> &callback) { callback(); });
+        makeConnected();
+        pressKeyA();
+        mockRest_->mockEmitInputEventsUnsupported();
+        pressKeyA();
+        QCOMPARE(mockRest_->mockTakeInputRequests(), QStringList{"+a"});
+
+        conn_->disconnectFromDevice();
+        makeConnected();
+        pressKeyA();
+
+        QCOMPARE(mockRest_->mockTakeInputRequests(), QStringList{"+a"});
+    }
+
+    void testVideoDisplayKeys_reachTheC64UntilFocusIsLost()
+    {
+        keyboardService_->setScheduler(
+            [](std::chrono::milliseconds, const std::function<void()> &callback) { callback(); });
+        ErrorHandler errorHandler(nullptr);
+        ViewPanel panel(conn_, &errorHandler);
+        panel.setStreamingService(manager_);
+        auto *video = panel.findChild<VideoDisplayWidget *>();
+        QVERIFY(video != nullptr);
+
+        QTest::keyPress(video, Qt::Key_A);
+        mockRest_->mockEmitInputEventsSent();
+        QTest::keyRelease(video, Qt::Key_A);
+        mockRest_->mockEmitInputEventsSent();
+        QTest::keyPress(video, Qt::Key_B);
+        mockRest_->mockEmitInputEventsSent();
+        QFocusEvent focusOut(QEvent::FocusOut);
+        QCoreApplication::sendEvent(video, &focusOut);
+
+        QCOMPARE(mockRest_->mockTakeInputRequests(), QStringList({"+a", "-a", "+b", "-b"}));
+    }
+
+    // =========================================================================
     // stopStreamingBeforeExit — telling the device while the event loop still runs
     // =========================================================================
 
@@ -810,6 +889,28 @@ private slots:
         QVERIFY(manager_->stopStreamingBeforeExit(5s));
 
         QVERIFY(elapsed.elapsed() < 2000);
+    }
+
+    void testStopStreamingBeforeExit_keyStillHeld_waitsUntilTheC64LetsGo()
+    {
+        pressKeyA();
+        mockRest_->mockEmitInputEventsSent();
+        mockRest_->mockTakeInputRequests();
+        QStringList afterExitBegan;
+        // The release waits for its turn, and the device answers once it has been sent
+        QTimer answer;
+        connect(&answer, &QTimer::timeout, this, [this, &afterExitBegan]() {
+            afterExitBegan += mockRest_->mockTakeInputRequests();
+            if (!afterExitBegan.isEmpty()) {
+                mockRest_->mockEmitInputEventsSent();
+            }
+        });
+        answer.start(0ms);
+
+        QVERIFY(manager_->stopStreamingBeforeExit(5s));
+
+        QCOMPARE(afterExitBegan, QStringList{"-a"});
+        QVERIFY(keyboardService_->isIdle());
     }
 
     void testStopStreamingBeforeExit_unresponsiveDevice_givesUpAtTimeout()

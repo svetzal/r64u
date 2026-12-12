@@ -4,6 +4,8 @@
 #include "devicetypes.h"
 #include "ierroremitter.h"
 
+#include "core/c64inputcore.h"
+
 #include <QHash>
 #include <QJsonObject>
 #include <QList>
@@ -90,6 +92,17 @@ public:
      * @param text Text to type (ASCII, converted to PETSCII).
      */
     virtual void typeText(const QString &text) = 0;
+
+    /**
+     * @brief Presses and releases keys on the C64's keyboard.
+     *
+     * Answered by inputEventsSent(), inputEventsFailed() or inputEventsUnsupported(), never by
+     * the operation signals or connectionError(). Requests may overtake each other, so wait for
+     * the answer before sending more. Events that only release keys go to the device the last
+     * keys were pressed on, even if setHost() has named another since.
+     * @param events What to do, in order; at most c64inputcore::MaxBatchSize.
+     */
+    virtual void sendInputEvents(const QList<c64inputcore::InputEvent> &events) = 0;
 
     /**
      * @brief Asks the device to start sending a stream.
@@ -195,6 +208,21 @@ signals:
 
     /// Emitted when a stream stop went unconfirmed. Not forwarded to errorReported().
     void streamStopFailed(DeviceStream stream, const QString &error);
+
+    /// Emitted when the device has carried out the events of sendInputEvents().
+    void inputEventsSent();
+
+    /**
+     * @brief Emitted when it is unknown whether the device carried out the events.
+     *
+     * Not forwarded to errorReported(): the requester decides what the user hears.
+     * @param error The device's own error text, or the network error.
+     */
+    void inputEventsFailed(const QString &error);
+
+    /// Emitted when the device cannot take input events at all: its firmware is too old, or
+    /// it is a cartridge.
+    void inputEventsUnsupported();
 
     void operationSucceeded(const QString &operation);
     void operationFailed(const QString &operation, const QString &error);

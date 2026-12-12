@@ -277,8 +277,8 @@ QRect VideoDisplayWidget::calculateDisplayRect() const
 
 void VideoDisplayWidget::keyPressEvent(QKeyEvent *event)
 {
-    // Escape belongs to the window (it leaves full screen), never to the C64
-    if (event->key() == Qt::Key_Escape) {
+    // In full screen Escape belongs to the window, which leaves full screen
+    if (event->key() == Qt::Key_Escape && window()->isFullScreen()) {
         event->ignore();
         return;
     }
@@ -287,6 +287,12 @@ void VideoDisplayWidget::keyPressEvent(QKeyEvent *event)
     emit keyPressed(event);
 
     // Don't call base implementation - we handle all other keys
+    event->accept();
+}
+
+void VideoDisplayWidget::keyReleaseEvent(QKeyEvent *event)
+{
+    emit keyReleased(event);
     event->accept();
 }
 
@@ -300,8 +306,15 @@ void VideoDisplayWidget::focusInEvent(QFocusEvent *event)
 void VideoDisplayWidget::focusOutEvent(QFocusEvent *event)
 {
     QWidget::focusOutEvent(event);
+    emit keysAbandoned();
     emit keyboardFocusChanged(false);
     update();
+}
+
+void VideoDisplayWidget::hideEvent(QHideEvent *event)
+{
+    QWidget::hideEvent(event);
+    emit keysAbandoned();
 }
 
 void VideoDisplayWidget::mousePressEvent(QMouseEvent *event)

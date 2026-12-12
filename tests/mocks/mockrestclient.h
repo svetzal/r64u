@@ -75,6 +75,31 @@ public:
         streamRequests_ << QStringLiteral("stop %1").arg(streamName(stream));
     }
 
+    // IRestClient interface - input, one entry per request, e.g. "+left_shift +2", "-2
+    // -left_shift",
+    // "!restore" for a tap and "release_all"
+    void sendInputEvents(const QList<c64inputcore::InputEvent> &events) override
+    {
+        QStringList words;
+        for (const c64inputcore::InputEvent &event : events) {
+            switch (event.kind) {
+            case c64inputcore::InputEvent::Kind::Press:
+                words << QLatin1Char('+') + event.key;
+                break;
+            case c64inputcore::InputEvent::Kind::Release:
+                words << QLatin1Char('-') + event.key;
+                break;
+            case c64inputcore::InputEvent::Kind::Tap:
+                words << QLatin1Char('!') + event.key;
+                break;
+            case c64inputcore::InputEvent::Kind::ReleaseAll:
+                words << QStringLiteral("release_all");
+                break;
+            }
+        }
+        inputRequests_ << words.join(QLatin1Char(' '));
+    }
+
     // IRestClient interface - file operations (no-op stubs)
     void getFileInfo(const QString &) override {}
     void createD64(const QString &, const QString & = QString(), int = 35) override {}
@@ -107,7 +132,13 @@ public:
     {
         emit streamStopFailed(stream, error);
     }
+    void mockEmitInputEventsSent() { emit inputEventsSent(); }
+    void mockEmitInputEventsFailed(const QString &error) { emit inputEventsFailed(error); }
+    void mockEmitInputEventsUnsupported() { emit inputEventsUnsupported(); }
     void mockReset();
+
+    /// The input requests since the last call, in order.
+    QStringList mockTakeInputRequests() { return std::exchange(inputRequests_, {}); }
 
     /// The stream requests since the last call, in order.
     QStringList mockTakeStreamRequests() { return std::exchange(streamRequests_, {}); }
@@ -137,6 +168,7 @@ private:
     }
 
     QStringList streamRequests_;
+    QStringList inputRequests_;
     QString host_;
     QString password_;
     int getInfoCalls_ = 0;

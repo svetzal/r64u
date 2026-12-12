@@ -1,11 +1,14 @@
 #include "fakes/fakerestdevice.h"
 
+#include <QJsonDocument>
 #include <QSignalSpy>
 #include <QTcpServer>
 #include <QtTest>
 
 // Use angle brackets to force include path search order
 #include <services/c64urestclient.h>
+
+using Kind = c64inputcore::InputEvent::Kind;
 
 class TestC64URestClient : public QObject
 {
@@ -195,6 +198,131 @@ private slots:
         QCOMPARE(streaming.requestLines().last(),
                  QByteArray("PUT /v1/streams/video:stop HTTP/1.1"));
         QVERIFY(streaming.lastHead().toLower().contains("x-password: secret"));
+    }
+
+    // === Input events ===
+
+    void testSendInputEvents_postsTheEventsAsPlainJson()
+    {
+        FakeRestDevice device;
+        client->setHost(device.url());
+        client->setPassword("secret");
+        QSignalSpy sent(client, &IRestClient::inputEventsSent);
+        QSignalSpy succeeded(client, &IRestClient::operationSucceeded);
+
+        client->sendInputEvents({{Kind::Press, "left_shift"}, {Kind::Press, "a"}});
+
+        QTRY_COMPARE(sent.count(), 1);
+        QCOMPARE(device.requestLines(), QByteArrayList{"POST /v1/machine:input HTTP/1.1"});
+        const QByteArray head = device.lastHead().toLower() + "\r\n";
+        QVERIFY(head.contains("\r\ncontent-type: application/json\r\n"));
+        QVERIFY(head.contains("x-password: secret"));
+        const QByteArray expected =
+            R"({"events":[{"kind":"keyboard","inputs":["left_shift"],"transition":"press"},
+                          {"kind":"keyboard","inputs":["a"],"transition":"press"}]})";
+        QCOMPARE(QJsonDocument::fromJson(device.lastBody()), QJsonDocument::fromJson(expected));
+        QCOMPARE(succeeded.count(), 0);
+    }
+
+    void testSendInputEvents_withoutTheCommand_isUnsupported_data()
+    {
+        QTest::addColumn<QByteArray>("status");
+        QTest::newRow("older firmware") << QByteArray("404 Not Found");
+        QTest::newRow("cartridge") << QByteArray("501 Not Implemented");
+    }
+
+    void testSendInputEvents_withoutTheCommand_isUnsupported()
+    {
+        QFETCH(QByteArray, status);
+        FakeRestDevice device;
+        device.setAnswer(status, R"({"errors":["no such thing"]})");
+        client->setHost(device.url());
+        QSignalSpy unsupported(client, &IRestClient::inputEventsUnsupported);
+        QSignalSpy failed(client, &IRestClient::inputEventsFailed);
+        QSignalSpy operationFailed(client, &IRestClient::operationFailed);
+
+        client->sendInputEvents({{Kind::Press, "a"}});
+
+        QTRY_COMPARE(unsupported.count(), 1);
+        QCOMPARE(failed.count(), 0);
+        QCOMPARE(operationFailed.count(), 0);
+    }
+
+    void testSendInputEvents_refused_givesTheDevicesWordsToTheRequesterOnly()
+    {
+        FakeRestDevice device;
+        device.setAnswer("400 Bad Request", R"({"errors":["events[0]: unknown input"]})");
+        client->setHost(device.url());
+        QSignalSpy failed(client, &IRestClient::inputEventsFailed);
+        QSignalSpy unsupported(client, &IRestClient::inputEventsUnsupported);
+        QSignalSpy operationFailed(client, &IRestClient::operationFailed);
+        QSignalSpy reports(client, &IErrorEmitter::errorReported);
+
+        client->sendInputEvents({{Kind::Press, "a"}});
+
+        QTRY_COMPARE(failed.count(), 1);
+        QCOMPARE(failed.first().first().toString(), QString("events[0]: unknown input"));
+        QCOMPARE(unsupported.count(), 0);
+        QCOMPARE(operationFailed.count(), 0);
+        QCOMPARE(reports.count(), 0);
+    }
+
+    void testSendInputEvents_unreachableDevice_isNotAConnectionError()
+    {
+        quint16 closedPort = 0;
+        {
+            QTcpServer probe;
+            QVERIFY(probe.listen(QHostAddress::LocalHost, 0));
+            closedPort = probe.serverPort();
+        }
+        client->setHost(QString("http://127.0.0.1:%1").arg(closedPort));
+        QSignalSpy failed(client, &IRestClient::inputEventsFailed);
+        QSignalSpy connectionErrors(client, &IRestClient::connectionError);
+
+        client->sendInputEvents({{Kind::Press, "a"}});
+
+        QTRY_COMPARE(failed.count(), 1);
+        QCOMPARE(connectionErrors.count(), 0);
+    }
+
+    void testSendInputEvents_afterHostChange_releasesOnTheDeviceThatHoldsTheKeys()
+    {
+        FakeRestDevice holding;
+        FakeRestDevice other;
+        client->setHost(holding.url());
+        client->setPassword("secret");
+        QSignalSpy sent(client, &IRestClient::inputEventsSent);
+        client->sendInputEvents({{Kind::Press, "a"}});
+        QTRY_COMPARE(sent.count(), 1);
+
+        client->setHost(other.url());
+        client->setPassword("other");
+        client->sendInputEvents({{Kind::Release, "a"}});
+        QTRY_COMPARE(sent.count(), 2);
+        QCOMPARE(holding.requestLines().size(), 2);
+        QVERIFY(holding.lastHead().toLower().contains("x-password: secret"));
+        QCOMPARE(other.requestLines(), QByteArrayList());
+
+        client->sendInputEvents({{Kind::Press, "b"}});
+        QTRY_COMPARE(sent.count(), 3);
+        QCOMPARE(other.requestLines().size(), 1);
+        QVERIFY(other.lastHead().toLower().contains("x-password: other"));
+    }
+
+    void testSendInputEvents_afterPasswordChange_releasesWithTheNewPassword()
+    {
+        FakeRestDevice device;
+        client->setHost(device.url());
+        client->setPassword("wrong");
+        QSignalSpy sent(client, &IRestClient::inputEventsSent);
+        client->sendInputEvents({{Kind::Press, "a"}});
+        QTRY_COMPARE(sent.count(), 1);
+
+        client->setPassword("right");
+        client->sendInputEvents({c64inputcore::InputEvent{}});
+
+        QTRY_COMPARE(sent.count(), 2);
+        QVERIFY(device.lastHead().toLower().contains("x-password: right"));
     }
 };
 

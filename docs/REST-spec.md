@@ -101,6 +101,7 @@ For the formal OpenAPI 3.1 specification, see [c64-openapi.yaml](c64-openapi.yam
 | PUT | `/v1/machine:writemem` | `address`, `data` | Write to C64 memory (hex) |
 | POST | `/v1/machine:writemem` | `address` + binary body | Write binary data to memory |
 | GET | `/v1/machine:readmem` | `address`, `[length]` | Read C64 memory via DMA |
+| POST | `/v1/machine:input` | JSON body | Press and release keys (U64 and C64 Ultimate, newer firmware) |
 | GET | `/v1/machine:debugreg` | | Read debug register $D7FF (U64) |
 | PUT | `/v1/machine:debugreg` | `value` | Write debug register $D7FF (U64) |
 
@@ -108,6 +109,32 @@ For the formal OpenAPI 3.1 specification, see [c64-openapi.yaml](c64-openapi.yam
 - `address` is hexadecimal (e.g., `0400` for screen memory)
 - `data` for PUT is hex string (e.g., `48454C4C4F` for "HELLO")
 - `length` defaults to 256, max 4096 bytes
+
+**Input (`POST /v1/machine:input`), verified on firmware 1.2.1:**
+
+```json
+{
+  "events": [
+    {"kind": "release_all"},
+    {"kind": "keyboard", "inputs": ["left_shift"], "transition": "press"},
+    {"kind": "keyboard", "inputs": ["a"], "transition": "press"}
+  ]
+}
+```
+
+- `Content-Type` must be exactly `application/json`. The body must be shorter than 4096 bytes, with 1 to 64 events of 1 to 8 inputs each
+- The device checks the whole request first, then carries out the events in order. One wrong event rejects them all
+- `press` holds a key until `release`, `release_all` or a machine reset. `tap` does both, but waits in a queue on the device, so taps and presses do not keep their order
+- `restore` is not part of the keyboard matrix and only allows `tap`
+- Key names: `a` to `z`, `0` to `9`, `f1`, `f3`, `f5`, `f7`, `return`, `space`, `inst_del`, `clr_home`, `run_stop`, `restore`, `left_shift`, `right_shift`, `ctrl`, `commodore`, `cursor_up_down`, `cursor_left_right`, `plus`, `minus`, `star`, `slash`, `equals`, `at`, `colon`, `semicolon`, `comma`, `period`, `pound`, `arrow_up`, `arrow_left`
+
+| Status | Cause |
+|--------|-------|
+| 400 | Malformed request; `errors` names the event |
+| 404 | Older firmware without this command |
+| 501 | Cartridge hardware, which cannot press keys |
+
+The KERNAL looks at the keyboard once per video frame and sees only the state at that moment. `src/core/c64inputcore.cpp` therefore spreads events over requests so that no key goes down and up in the same one, and `KeyboardInputService` sends one request at a time, at least 40 ms apart. Presses and releases sent one at a time about 44 ms apart were seen to lose nothing.
 
 ---
 
@@ -260,6 +287,7 @@ HTTP status codes:
 | `/v1/configs` PUT/POST | Yes | `setConfigItem()`, `updateConfigsBatch()` |
 | `/v1/configs:*` | Yes | `saveConfigToFlash()`, `loadConfigFromFlash()`, `resetConfigToDefaults()` |
 | `/v1/machine:*` | Yes | All machine control + `typeText()` for keyboard buffer |
+| `/v1/machine:input` | Partial | `sendInputEvents()` for the keyboard, paced by `KeyboardInputService`; no joystick or mouse |
 | `/v1/runners:*` | Partial | PUT methods only (no uploads) |
 | `/v1/drives` | Yes | Full drive control |
 | `/v1/streams:*` | Yes | `startStream()`, `stopStream()` for video and audio, sequenced by `StreamControlService` |

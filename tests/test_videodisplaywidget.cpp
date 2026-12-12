@@ -12,7 +12,9 @@
  * - videoFormat() defaults to Unknown after construction
  * - placeholder lines are stored and the placeholder screen renders
  * - keyboardFocusChanged follows focus in/out
- * - Escape is left for the window; other keys are consumed
+ * - key presses and releases are forwarded, but Escape is left for a full-screen window
+ *   and Tab moves the focus
+ * - losing focus and hiding abandon the keys held
  */
 
 #include "ui/videodisplaywidget.h"
@@ -287,9 +289,10 @@ private slots:
         QCOMPARE(spy.count(), 1);
     }
 
-    void testKeyPress_escapeIsNotAcceptedAndNotForwarded()
+    void testKeyPress_escapeInFullScreen_isLeftForTheWindow()
     {
         VideoDisplayWidget widget;
+        widget.setWindowState(Qt::WindowFullScreen);
         QSignalSpy spy(&widget, &VideoDisplayWidget::keyPressed);
 
         QKeyEvent escape(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
@@ -297,6 +300,77 @@ private slots:
 
         QVERIFY(!escape.isAccepted());
         QCOMPARE(spy.count(), 0);
+    }
+
+    void testKeyPress_escapeInAWindow_isForwarded()
+    {
+        VideoDisplayWidget widget;
+        QSignalSpy spy(&widget, &VideoDisplayWidget::keyPressed);
+
+        QKeyEvent escape(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+        QCoreApplication::sendEvent(&widget, &escape);
+
+        QVERIFY(escape.isAccepted());
+        QCOMPARE(spy.count(), 1);
+    }
+
+    void testKeyRelease_isForwarded()
+    {
+        VideoDisplayWidget widget;
+        QSignalSpy pressed(&widget, &VideoDisplayWidget::keyPressed);
+        QSignalSpy released(&widget, &VideoDisplayWidget::keyReleased);
+
+        QKeyEvent key(QEvent::KeyRelease, Qt::Key_A, Qt::NoModifier, QStringLiteral("a"));
+        QCoreApplication::sendEvent(&widget, &key);
+
+        QVERIFY(key.isAccepted());
+        QCOMPARE(released.count(), 1);
+        QCOMPARE(pressed.count(), 0);
+    }
+
+    void testFocusOut_abandonsTheKeysHeld()
+    {
+        VideoDisplayWidget widget;
+        QSignalSpy abandoned(&widget, &VideoDisplayWidget::keysAbandoned);
+
+        QFocusEvent focusIn(QEvent::FocusIn);
+        QCoreApplication::sendEvent(&widget, &focusIn);
+        QCOMPARE(abandoned.count(), 0);
+
+        QFocusEvent focusOut(QEvent::FocusOut);
+        QCoreApplication::sendEvent(&widget, &focusOut);
+        QCOMPARE(abandoned.count(), 1);
+    }
+
+    void testHide_abandonsTheKeysHeld()
+    {
+        VideoDisplayWidget widget;
+        widget.show();
+        QSignalSpy abandoned(&widget, &VideoDisplayWidget::keysAbandoned);
+
+        widget.hide();
+
+        QVERIFY(abandoned.count() >= 1);
+    }
+
+    void testTab_movesTheFocusInsteadOfGoingToTheC64()
+    {
+        QWidget window;
+        auto *layout = new QVBoxLayout(&window);
+        auto *video = new VideoDisplayWidget(&window);
+        auto *next = new QLineEdit(&window);
+        layout->addWidget(video);
+        layout->addWidget(next);
+        window.show();
+        window.activateWindow();
+        video->setFocus();
+        QTRY_VERIFY(video->hasFocus());
+        QSignalSpy pressed(video, &VideoDisplayWidget::keyPressed);
+
+        QTest::keyClick(video, Qt::Key_Tab);
+
+        QVERIFY(next->hasFocus());
+        QCOMPARE(pressed.count(), 0);
     }
 
     void testKeyPress_otherKeysAreAcceptedAndForwarded()

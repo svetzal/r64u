@@ -171,6 +171,21 @@ signals:
     void keyPressed(QKeyEvent *event);
 
     /**
+     * @brief Emitted when a key is released while the widget has focus.
+     *
+     * The key-down may have gone elsewhere, for instance to a shortcut.
+     * @param event The key event.
+     */
+    void keyReleased(QKeyEvent *event);
+
+    /**
+     * @brief Emitted when keys held down now may be released without keyReleased().
+     *
+     * That is the case once the widget loses focus or is hidden.
+     */
+    void keysAbandoned();
+
+    /**
      * @brief Emitted when the scaling mode changes.
      * @param mode The new scaling mode.
      */
@@ -185,8 +200,10 @@ signals:
 protected:
     void paintEvent(QPaintEvent *event) override;
     void keyPressEvent(QKeyEvent *event) override;
+    void keyReleaseEvent(QKeyEvent *event) override;
     void focusInEvent(QFocusEvent *event) override;
     void focusOutEvent(QFocusEvent *event) override;
+    void hideEvent(QHideEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;
 
 private:

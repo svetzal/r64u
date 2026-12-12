@@ -18,6 +18,7 @@
 #include "ui/panelcoordinator.h"
 #include "ui/playlistwidget.h"
 #include "ui/transferpanel.h"
+#include "ui/videodisplaywidget.h"
 #include "ui/viewpanel.h"
 
 #include <QApplication>
@@ -342,6 +343,28 @@ private slots:
         QCoreApplication::processEvents();
 
         QVERIFY(!toolBar->isHidden());
+        QCOMPARE(fullScreen->text(), QStringLiteral("Enter Full Screen"));
+    }
+
+    void testEscape_reachesTheVideoDisplayOnlyOutsideFullScreen()
+    {
+        MainWindow window;
+        showAtKnownSize(window);
+        auto *fullScreen = window.findChild<QAction *>(QStringLiteral("FullScreenAction"));
+        auto *video = window.findChild<VideoDisplayWidget *>();
+        QVERIFY(fullScreen != nullptr);
+        QVERIFY(video != nullptr);
+        QSignalSpy pressed(video, &VideoDisplayWidget::keyPressed);
+
+        QTest::keyClick(video, Qt::Key_Escape);
+        QCOMPARE(pressed.count(), 1);
+
+        fullScreen->trigger();
+        QCoreApplication::processEvents();
+        window.activateWindow();
+        QTest::keyClick(video, Qt::Key_Escape);
+        QCoreApplication::processEvents();
+        QCOMPARE(pressed.count(), 1);
         QCOMPARE(fullScreen->text(), QStringLiteral("Enter Full Screen"));
     }
 

@@ -517,6 +517,7 @@ add_executable(test_deviceconnectionmanager
     ${CMAKE_SOURCE_DIR}/src/services/deviceconnectionmanager.cpp
     ${CMAKE_SOURCE_DIR}/src/services/irestclient.cpp
     ${CMAKE_SOURCE_DIR}/src/services/c64urestclient.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/c64inputcore.cpp
     ${CMAKE_SOURCE_DIR}/src/core/restresponsecore.cpp
     ${CMAKE_SOURCE_DIR}/src/services/iftpclient.cpp
     ${CMAKE_SOURCE_DIR}/src/services/c64uftpclient.cpp
@@ -774,6 +775,7 @@ add_executable(test_transferservice
     ${CMAKE_SOURCE_DIR}/src/services/irestclient.cpp
     ${CMAKE_SOURCE_DIR}/src/services/deviceconnectionmanager.cpp
     ${CMAKE_SOURCE_DIR}/src/services/c64urestclient.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/c64inputcore.cpp
     ${CMAKE_SOURCE_DIR}/src/core/restresponsecore.cpp
     ${CMAKE_SOURCE_DIR}/src/services/c64uftpclient.cpp
     ${CMAKE_SOURCE_DIR}/src/core/ftpcore.cpp
@@ -883,6 +885,8 @@ add_executable(test_errorsourceconnector
     ${CMAKE_SOURCE_DIR}/src/services/gamebase64service.cpp
     ${CMAKE_SOURCE_DIR}/src/services/remotefileoperationsservice.cpp
     ${CMAKE_SOURCE_DIR}/src/services/keyboardinputservice.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/c64inputcore.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/hostkeycore.cpp
     ${CMAKE_SOURCE_DIR}/src/services/iaudioplaybackservice.cpp
     # Headers for AUTOMOC to generate signal implementations for stubbed classes
     ${CMAKE_SOURCE_DIR}/src/services/deviceconnectionmanager.h
@@ -1244,6 +1248,8 @@ add_executable(test_keyboardinputservice
     mocks/mockrestclient.cpp
     ${CMAKE_SOURCE_DIR}/src/services/irestclient.cpp
     ${CMAKE_SOURCE_DIR}/src/services/keyboardinputservice.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/c64inputcore.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/hostkeycore.cpp
     ${CMAKE_SOURCE_DIR}/src/utils/logging.cpp
 )
 
@@ -1418,6 +1424,7 @@ add_executable(test_streamingmanager
     ${CMAKE_SOURCE_DIR}/src/services/iftpclient.cpp
     ${CMAKE_SOURCE_DIR}/src/services/deviceconnectionmanager.cpp
     ${CMAKE_SOURCE_DIR}/src/services/c64urestclient.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/c64inputcore.cpp
     ${CMAKE_SOURCE_DIR}/src/core/restresponsecore.cpp
     ${CMAKE_SOURCE_DIR}/src/services/c64uftpclient.cpp
     ${CMAKE_SOURCE_DIR}/src/core/ftpcore.cpp
@@ -1425,6 +1432,7 @@ add_executable(test_streamingmanager
     ${CMAKE_SOURCE_DIR}/src/ftp/ftptransferstate.cpp
     ${CMAKE_SOURCE_DIR}/src/services/ftpresponsehandler.cpp
     ${CMAKE_SOURCE_DIR}/src/services/keyboardinputservice.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/hostkeycore.cpp
     ${CMAKE_SOURCE_DIR}/src/services/streamingservice.cpp
     ${CMAKE_SOURCE_DIR}/src/services/streamcontrolservice.cpp
     ${CMAKE_SOURCE_DIR}/src/core/streamadvicecore.cpp
@@ -1663,6 +1671,50 @@ add_test(NAME StreamAdviceCoreTest COMMAND test_streamadvicecore)
 if(BUILD_COVERAGE)
     add_coverage_target(streamadvicecore test_streamadvicecore)
     add_dependencies(coverage coverage_streamadvicecore)
+endif()
+
+# C64InputCore tests - pure key tracking and batching, no I/O dependencies
+add_executable(test_c64inputcore
+    test_c64inputcore.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/c64inputcore.cpp
+)
+
+target_include_directories(test_c64inputcore PRIVATE
+    ${CMAKE_SOURCE_DIR}/src
+)
+
+target_link_libraries(test_c64inputcore PRIVATE
+    Qt6::Core
+    Qt6::Test
+)
+
+add_test(NAME C64InputCoreTest COMMAND test_c64inputcore)
+
+if(BUILD_COVERAGE)
+    add_coverage_target(c64inputcore test_c64inputcore)
+    add_dependencies(coverage coverage_c64inputcore)
+endif()
+
+# HostKeyCore tests - pure mapping of host keys to C64 keys, no I/O dependencies
+add_executable(test_hostkeycore
+    test_hostkeycore.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/hostkeycore.cpp
+)
+
+target_include_directories(test_hostkeycore PRIVATE
+    ${CMAKE_SOURCE_DIR}/src
+)
+
+target_link_libraries(test_hostkeycore PRIVATE
+    Qt6::Core
+    Qt6::Test
+)
+
+add_test(NAME HostKeyCoreTest COMMAND test_hostkeycore)
+
+if(BUILD_COVERAGE)
+    add_coverage_target(hostkeycore test_hostkeycore)
+    add_dependencies(coverage coverage_hostkeycore)
 endif()
 
 # FtpCore tests - pure FTP protocol parsing, no I/O dependencies
@@ -1944,6 +1996,7 @@ add_executable(test_c64urestclient
     test_c64urestclient.cpp
     ${IERROREMITTER_SOURCES}
     ${CMAKE_SOURCE_DIR}/src/services/c64urestclient.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/c64inputcore.cpp
     ${CMAKE_SOURCE_DIR}/src/services/irestclient.cpp
     ${CMAKE_SOURCE_DIR}/src/core/restresponsecore.cpp
     ${CMAKE_SOURCE_DIR}/src/utils/logging.cpp
@@ -2537,6 +2590,7 @@ add_executable(test_fileactioncontroller
     ${CMAKE_SOURCE_DIR}/src/services/deviceactionservice.cpp
     ${CMAKE_SOURCE_DIR}/src/services/irestclient.cpp
     ${CMAKE_SOURCE_DIR}/src/services/c64urestclient.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/c64inputcore.cpp
     ${CMAKE_SOURCE_DIR}/src/core/restresponsecore.cpp
     ${CMAKE_SOURCE_DIR}/src/services/iftpclient.cpp
     ${CMAKE_SOURCE_DIR}/src/services/c64uftpclient.cpp
@@ -2668,6 +2722,7 @@ add_executable(test_connectionuicontroller
     ${CMAKE_SOURCE_DIR}/src/services/deviceconnectionmanager.cpp
     ${CMAKE_SOURCE_DIR}/src/services/irestclient.cpp
     ${CMAKE_SOURCE_DIR}/src/services/c64urestclient.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/c64inputcore.cpp
     ${CMAKE_SOURCE_DIR}/src/core/restresponsecore.cpp
     ${CMAKE_SOURCE_DIR}/src/services/iftpclient.cpp
     ${CMAKE_SOURCE_DIR}/src/services/c64uftpclient.cpp
@@ -2769,6 +2824,7 @@ add_executable(test_panelcoordinator
     ${CMAKE_SOURCE_DIR}/src/services/deviceconnectionmanager.cpp
     ${CMAKE_SOURCE_DIR}/src/services/irestclient.cpp
     ${CMAKE_SOURCE_DIR}/src/services/c64urestclient.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/c64inputcore.cpp
     ${CMAKE_SOURCE_DIR}/src/core/restresponsecore.cpp
     ${CMAKE_SOURCE_DIR}/src/services/iftpclient.cpp
     ${CMAKE_SOURCE_DIR}/src/services/c64uftpclient.cpp
@@ -2893,6 +2949,7 @@ add_executable(test_configurationservice
     ${CMAKE_SOURCE_DIR}/src/services/deviceconnectionmanager.cpp
     ${CMAKE_SOURCE_DIR}/src/services/irestclient.cpp
     ${CMAKE_SOURCE_DIR}/src/services/c64urestclient.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/c64inputcore.cpp
     ${CMAKE_SOURCE_DIR}/src/core/restresponsecore.cpp
     ${CMAKE_SOURCE_DIR}/src/services/iftpclient.cpp
     ${CMAKE_SOURCE_DIR}/src/services/c64uftpclient.cpp
@@ -2931,6 +2988,7 @@ add_executable(test_deviceactionservice
     ${CMAKE_SOURCE_DIR}/src/services/deviceconnectionmanager.cpp
     ${CMAKE_SOURCE_DIR}/src/services/irestclient.cpp
     ${CMAKE_SOURCE_DIR}/src/services/c64urestclient.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/c64inputcore.cpp
     ${CMAKE_SOURCE_DIR}/src/core/restresponsecore.cpp
     ${CMAKE_SOURCE_DIR}/src/services/iftpclient.cpp
     ${CMAKE_SOURCE_DIR}/src/services/c64uftpclient.cpp
@@ -2971,6 +3029,7 @@ add_executable(test_configpanel
     ${CMAKE_SOURCE_DIR}/src/services/deviceconnectionmanager.cpp
     ${CMAKE_SOURCE_DIR}/src/services/irestclient.cpp
     ${CMAKE_SOURCE_DIR}/src/services/c64urestclient.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/c64inputcore.cpp
     ${CMAKE_SOURCE_DIR}/src/core/restresponsecore.cpp
     ${CMAKE_SOURCE_DIR}/src/services/iftpclient.cpp
     ${CMAKE_SOURCE_DIR}/src/services/c64uftpclient.cpp
@@ -3020,6 +3079,7 @@ add_executable(test_servicefactory
     ${CMAKE_SOURCE_DIR}/src/services/deviceconnectionmanager.cpp
     ${CMAKE_SOURCE_DIR}/src/services/irestclient.cpp
     ${CMAKE_SOURCE_DIR}/src/services/c64urestclient.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/c64inputcore.cpp
     ${CMAKE_SOURCE_DIR}/src/core/restresponsecore.cpp
     ${CMAKE_SOURCE_DIR}/src/services/iftpclient.cpp
     ${CMAKE_SOURCE_DIR}/src/services/c64uftpclient.cpp
@@ -3165,6 +3225,7 @@ add_executable(test_viewpanel
     ${CMAKE_SOURCE_DIR}/src/services/deviceconnectionmanager.cpp
     ${CMAKE_SOURCE_DIR}/src/services/irestclient.cpp
     ${CMAKE_SOURCE_DIR}/src/services/c64urestclient.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/c64inputcore.cpp
     ${CMAKE_SOURCE_DIR}/src/core/restresponsecore.cpp
     ${CMAKE_SOURCE_DIR}/src/services/iftpclient.cpp
     ${CMAKE_SOURCE_DIR}/src/services/c64uftpclient.cpp
@@ -3178,6 +3239,7 @@ add_executable(test_viewpanel
     ${CMAKE_SOURCE_DIR}/src/services/ivideostreamreceiverservice.cpp
     ${CMAKE_SOURCE_DIR}/src/services/iaudiostreamreceiverservice.cpp
     ${CMAKE_SOURCE_DIR}/src/services/keyboardinputservice.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/hostkeycore.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/viewpanel.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/videodisplaywidget.cpp
     ${CMAKE_SOURCE_DIR}/src/core/videoframeplayout.cpp
@@ -3222,6 +3284,7 @@ add_executable(test_transferpanel
     ${CMAKE_SOURCE_DIR}/src/services/deviceconnectionmanager.cpp
     ${CMAKE_SOURCE_DIR}/src/services/irestclient.cpp
     ${CMAKE_SOURCE_DIR}/src/services/c64urestclient.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/c64inputcore.cpp
     ${CMAKE_SOURCE_DIR}/src/core/restresponsecore.cpp
     ${CMAKE_SOURCE_DIR}/src/services/iftpclient.cpp
     ${CMAKE_SOURCE_DIR}/src/services/c64uftpclient.cpp
@@ -3500,6 +3563,7 @@ add_executable(test_connectiontesthandler
     ${CMAKE_SOURCE_DIR}/src/utils/logging.cpp
     ${CMAKE_SOURCE_DIR}/src/services/irestclient.cpp
     ${CMAKE_SOURCE_DIR}/src/services/c64urestclient.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/c64inputcore.cpp
     ${CMAKE_SOURCE_DIR}/src/core/restresponsecore.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/connectiontesthandler.cpp
 )
@@ -3773,6 +3837,7 @@ add_executable(test_transferprogresswidget
     ${CMAKE_SOURCE_DIR}/src/services/deviceconnectionmanager.cpp
     ${CMAKE_SOURCE_DIR}/src/services/irestclient.cpp
     ${CMAKE_SOURCE_DIR}/src/services/c64urestclient.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/c64inputcore.cpp
     ${CMAKE_SOURCE_DIR}/src/core/restresponsecore.cpp
     ${CMAKE_SOURCE_DIR}/src/services/iftpclient.cpp
     ${CMAKE_SOURCE_DIR}/src/services/c64uftpclient.cpp
@@ -3834,6 +3899,7 @@ add_executable(test_transferprogresscontainer
     ${CMAKE_SOURCE_DIR}/src/services/deviceconnectionmanager.cpp
     ${CMAKE_SOURCE_DIR}/src/services/irestclient.cpp
     ${CMAKE_SOURCE_DIR}/src/services/c64urestclient.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/c64inputcore.cpp
     ${CMAKE_SOURCE_DIR}/src/core/restresponsecore.cpp
     ${CMAKE_SOURCE_DIR}/src/services/iftpclient.cpp
     ${CMAKE_SOURCE_DIR}/src/services/c64uftpclient.cpp
@@ -3895,6 +3961,7 @@ add_executable(test_preferencesdialog
     ${CMAKE_SOURCE_DIR}/src/utils/logging.cpp
     ${CMAKE_SOURCE_DIR}/src/services/irestclient.cpp
     ${CMAKE_SOURCE_DIR}/src/services/c64urestclient.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/c64inputcore.cpp
     ${CMAKE_SOURCE_DIR}/src/core/restresponsecore.cpp
     ${CMAKE_SOURCE_DIR}/src/services/statusmessageservice.cpp
     ${CMAKE_SOURCE_DIR}/src/services/cacheddownloadservice.cpp
@@ -3963,6 +4030,7 @@ add_executable(test_menubarbuilder
     ${CMAKE_SOURCE_DIR}/src/utils/logging.cpp
     ${CMAKE_SOURCE_DIR}/src/services/irestclient.cpp
     ${CMAKE_SOURCE_DIR}/src/services/c64urestclient.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/c64inputcore.cpp
     ${CMAKE_SOURCE_DIR}/src/core/restresponsecore.cpp
     ${CMAKE_SOURCE_DIR}/src/services/statusmessageservice.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/systemcommandcontroller.cpp
@@ -4002,6 +4070,7 @@ add_executable(test_systemtoolbarbuilder
     ${CMAKE_SOURCE_DIR}/src/services/deviceconnectionmanager.cpp
     ${CMAKE_SOURCE_DIR}/src/services/irestclient.cpp
     ${CMAKE_SOURCE_DIR}/src/services/c64urestclient.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/c64inputcore.cpp
     ${CMAKE_SOURCE_DIR}/src/core/restresponsecore.cpp
     ${CMAKE_SOURCE_DIR}/src/services/iftpclient.cpp
     ${CMAKE_SOURCE_DIR}/src/services/c64uftpclient.cpp
@@ -4092,6 +4161,7 @@ add_executable(test_mainwindow
     ${CMAKE_SOURCE_DIR}/src/ui/filepreview/defaultfilepreview.cpp
     ${CMAKE_SOURCE_DIR}/src/services/irestclient.cpp
     ${CMAKE_SOURCE_DIR}/src/services/c64urestclient.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/c64inputcore.cpp
     ${CMAKE_SOURCE_DIR}/src/services/iftpclient.cpp
     ${CMAKE_SOURCE_DIR}/src/services/c64uftpclient.cpp
     ${CMAKE_SOURCE_DIR}/src/services/deviceconnectionmanager.cpp
@@ -4105,6 +4175,7 @@ add_executable(test_mainwindow
     ${CMAKE_SOURCE_DIR}/src/services/iaudiostreamreceiverservice.cpp
     ${CMAKE_SOURCE_DIR}/src/services/iaudioplaybackservice.cpp
     ${CMAKE_SOURCE_DIR}/src/services/keyboardinputservice.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/hostkeycore.cpp
     ${CMAKE_SOURCE_DIR}/src/core/petsciiconverter.cpp
     ${CMAKE_SOURCE_DIR}/src/core/diskimagereader.cpp
     ${CMAKE_SOURCE_DIR}/src/core/sidfileparser.cpp

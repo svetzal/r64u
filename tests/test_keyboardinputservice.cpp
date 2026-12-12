@@ -1,9 +1,9 @@
 /**
  * @file test_keyboardinputservice.cpp
- * @brief Unit tests for KeyboardInputService.
+ * @brief Unit tests for KeyboardInputService, in simulated time.
  *
- * Tests cover PETSCII code generation, REST client interactions, signal
- * emission, key mapping, and null safety using MockRestClient.
+ * Tests cover the order and pace of key events, what happens when they fail or the device
+ * does not support them, letting go of held keys, and the keyboard buffer path.
  */
 
 #include "mocks/mockrestclient.h"
@@ -14,555 +14,514 @@
 #include <QSignalSpy>
 #include <QtTest>
 
+#include <chrono>
+#include <functional>
+#include <memory>
+#include <utility>
+
+using namespace std::chrono_literals;
+
+namespace {
+
+/// Time that only passes when a test says so.
+class FakeTime
+{
+public:
+    void schedule(std::chrono::milliseconds delay, std::function<void()> callback)
+    {
+        timers_ << Timer{now_ + delay, std::move(callback)};
+    }
+
+    void advance(std::chrono::milliseconds duration)
+    {
+        now_ += duration;
+        for (qsizetype i = 0; i < timers_.size();) {
+            if (timers_.at(i).due > now_) {
+                ++i;
+                continue;
+            }
+            const Timer timer = timers_.takeAt(i);
+            timer.callback();
+            i = 0;
+        }
+    }
+
+private:
+    struct Timer
+    {
+        std::chrono::milliseconds due;
+        std::function<void()> callback;
+    };
+
+    std::chrono::milliseconds now_{0};
+    QList<Timer> timers_;
+};
+
+/// What Qt calls the physical Control key
+#ifdef Q_OS_MACOS
+constexpr int PhysicalControl = Qt::Key_Meta;
+constexpr Qt::KeyboardModifier CommandModifier = Qt::ControlModifier;
+#else
+constexpr int PhysicalControl = Qt::Key_Control;
+constexpr Qt::KeyboardModifier CommandModifier = Qt::MetaModifier;
+#endif
+
+}  // namespace
+
 class TestKeyboardInputService : public QObject
 {
     Q_OBJECT
 
+private:
+    bool press(int key, const QString &text = {}, Qt::KeyboardModifiers modifiers = {},
+               bool autoRepeat = false)
+    {
+        QKeyEvent event(QEvent::KeyPress, key, modifiers, text, autoRepeat);
+        return service_->handleKeyPress(&event);
+    }
+
+    void release(int key, bool autoRepeat = false)
+    {
+        QKeyEvent event(QEvent::KeyRelease, key, Qt::NoModifier, QString(), autoRepeat);
+        service_->handleKeyRelease(&event);
+    }
+
+    void type(char letter)
+    {
+        const QChar character = QLatin1Char(letter);
+        press(character.toUpper().unicode(), character);
+        release(character.toUpper().unicode());
+    }
+
+    /// Lets the device answer and time pass until nothing is left to send.
+    void settle()
+    {
+        for (int i = 0; i < 100 && !service_->isIdle(); ++i) {
+            mock_->mockEmitInputEventsSent();
+            time_->advance(KeyboardInputService::BatchGap);
+        }
+        time_->advance(KeyboardInputService::BatchGap);
+    }
+
+    /// Makes the service find out that the device has no input command.
+    void findUnsupported()
+    {
+        press(Qt::Key_Shift);
+        mock_->mockEmitInputEventsUnsupported();
+        time_->advance(KeyboardInputService::BatchGap);
+        mock_->mockReset();
+        mock_->mockTakeInputRequests();
+    }
+
+    std::unique_ptr<FakeTime> time_;
+    std::unique_ptr<MockRestClient> mock_;
+    std::unique_ptr<KeyboardInputService> service_;
+
 private slots:
     void init()
     {
-        mock_ = new MockRestClient();
-        service_ = new KeyboardInputService(mock_);
+        time_ = std::make_unique<FakeTime>();
+        mock_ = std::make_unique<MockRestClient>();
+        mock_->setHost("first-device");
+        service_ = std::make_unique<KeyboardInputService>(mock_.get());
+        service_->setScheduler(
+            [this](std::chrono::milliseconds delay, std::function<void()> callback) {
+                time_->schedule(delay, std::move(callback));
+            });
     }
 
     void cleanup()
     {
-        delete service_;
-        service_ = nullptr;
-        delete mock_;
-        mock_ = nullptr;
+        service_.reset();
+        mock_.reset();
+        time_.reset();
     }
 
-    // ========== Construction ==========
+    // ========== Order and pace ==========
 
-    void testConstructionWithNullParent()
+    void testFirstKey_goesOutAtOnce()
     {
-        KeyboardInputService svc(mock_, nullptr);
-        QVERIFY(svc.parent() == nullptr);
+        QVERIFY(press(Qt::Key_A, "a"));
+        QCOMPARE(mock_->mockTakeInputRequests(), QStringList{"+a"});
+        QCOMPARE(mock_->mockGetWriteMemCallCount(), 0);
+        QVERIFY(!service_->isIdle());
     }
 
-    // ========== Null REST client guard ==========
-
-    void testSendPetsciiWithNullRestClientEmitsErrorReported()
+    void testNextBatch_waitsForTheAnswer()
     {
-        KeyboardInputService nullSvc(nullptr);
-        QSignalSpy spy(&nullSvc, &IErrorEmitter::errorReported);
-
-        nullSvc.sendPetscii(65);
-
-        QCOMPARE(spy.count(), 1);
-        // details parameter (index 3) contains the error message
-        QVERIFY(spy.first().at(3).toString().contains("REST client", Qt::CaseInsensitive));
+        type('a');
+        time_->advance(1s);
+        QCOMPARE(mock_->mockTakeInputRequests(), QStringList{"+a"});
     }
 
-    void testSendPetsciiWithNullRestClientDoesNotEmitKeySent()
+    void testNextBatch_afterALateAnswer_stillWaitsForTheC64ToLook()
     {
-        KeyboardInputService nullSvc(nullptr);
-        QSignalSpy sentSpy(&nullSvc, &KeyboardInputService::keySent);
+        type('a');
+        time_->advance(300ms);
+        mock_->mockEmitInputEventsSent();
+        time_->advance(KeyboardInputService::BatchGap - 1ms);
+        QCOMPARE(mock_->mockTakeInputRequests(), QStringList{"+a"});
 
-        nullSvc.sendPetscii(65);
-
-        QCOMPARE(sentSpy.count(), 0);
+        time_->advance(1ms);
+        QCOMPARE(mock_->mockTakeInputRequests(), QStringList{"-a"});
     }
 
-    // ========== sendPetscii — call count ==========
-
-    void testSendPetsciiMakesTwoWriteMemCalls()
+    /// Nothing has to notice a modifier by itself, so it need not delay its key further.
+    void testKeyAfterItsModifier_waitsForTheAnswerOnly()
     {
-        service_->sendPetscii(13);
+        press(Qt::Key_Up);
+        QCOMPARE(mock_->mockTakeInputRequests(), QStringList{"+left_shift"});
+        mock_->mockEmitInputEventsSent();
+        QCOMPARE(mock_->mockTakeInputRequests(), QStringList{"+cursor_up_down"});
+    }
 
+    void testFastTyping_losesNothing()
+    {
+        type('h');
+        type('e');
+        type('l');
+        type('l');
+        type('o');
+        settle();
+        QCOMPARE(mock_->mockTakeInputRequests(),
+                 QStringList({"+h", "-h +e", "-e +l", "-l", "+l", "-l +o", "-o"}));
+        QVERIFY(service_->isIdle());
+    }
+
+    void testControlC_holdsControl()
+    {
+        press(PhysicalControl);
+        press(Qt::Key_C, QString(QChar(3)),
+#ifdef Q_OS_MACOS
+              Qt::MetaModifier
+#else
+              Qt::ControlModifier
+#endif
+        );
+        release(Qt::Key_C);
+        release(PhysicalControl);
+        settle();
+        QCOMPARE(mock_->mockTakeInputRequests(), QStringList({"+ctrl", "+c", "-c -ctrl"}));
+    }
+
+    void testAutoRepeat_isLeftToTheC64()
+    {
+        press(Qt::Key_Right);
+        QVERIFY(press(Qt::Key_Right, {}, {}, true));
+        release(Qt::Key_Right, true);
+        settle();
+        QCOMPARE(mock_->mockTakeInputRequests(), QStringList{"+cursor_left_right"});
+    }
+
+    void testKeysNotForTheC64_areNotHandled()
+    {
+        QVERIFY(!press(Qt::Key_F12));
+        QVERIFY(!press(Qt::Key_C, "c", CommandModifier));
+        release(Qt::Key_F12);
+        QCOMPARE(mock_->mockTakeInputRequests(), QStringList());
+        QVERIFY(service_->isIdle());
+    }
+
+    void testIdle_isAnnouncedOnceEverythingIsAnswered()
+    {
+        QSignalSpy idle(service_.get(), &KeyboardInputService::idle);
+        type('a');
+        mock_->mockEmitInputEventsSent();
+        time_->advance(KeyboardInputService::BatchGap);
+        QCOMPARE(idle.count(), 0);
+        mock_->mockEmitInputEventsSent();
+        QCOMPARE(idle.count(), 1);
+    }
+
+    // ========== Letting go ==========
+
+    void testReleaseAll_deliversWhatWasTypedAndThenLetsGo()
+    {
+        press(Qt::Key_Shift);
+        press(Qt::Key_A, "A", Qt::ShiftModifier);
+        service_->releaseAll();
+        release(Qt::Key_A);
+        settle();
+        QCOMPARE(mock_->mockTakeInputRequests(),
+                 QStringList({"+left_shift", "+a", "-a -left_shift"}));
+    }
+
+    void testReleaseAll_nothingHeld_sendsNothing()
+    {
+        service_->releaseAll();
+        QCOMPARE(mock_->mockTakeInputRequests(), QStringList());
+    }
+
+    void testHostChange_releasesOnTheOldDeviceBeforeAnythingElse()
+    {
+        press(Qt::Key_A, "a");
+        settle();
+        mock_->mockTakeInputRequests();
+
+        mock_->setHost("second-device");
+        press(Qt::Key_B, "b");
+        settle();
+
+        // A request without presses goes to the old device; C64URestClient sees to that
+        QCOMPARE(mock_->mockTakeInputRequests(), QStringList({"release_all", "+b"}));
+    }
+
+    // ========== Failure ==========
+
+    void testFailure_dropsTheQueueAndStartsAfresh()
+    {
+        type('a');
+        type('b');
+        mock_->mockTakeInputRequests();
+
+        mock_->mockEmitInputEventsFailed("The device did not answer in time");
+        time_->advance(1s);
+        QCOMPARE(mock_->mockTakeInputRequests(), QStringList());
+        QVERIFY(service_->isIdle());
+
+        type('c');
+        settle();
+        QCOMPARE(mock_->mockTakeInputRequests(), QStringList({"release_all", "+c", "-c"}));
+    }
+
+    void testFailure_isReportedOncePerEpisode()
+    {
+        QSignalSpy reports(service_.get(), &IErrorEmitter::errorReported);
+        for (int i = 0; i < 3; ++i) {
+            type('a');
+            mock_->mockEmitInputEventsFailed("no route");
+            time_->advance(KeyboardInputService::BatchGap);
+        }
+        QCOMPARE(reports.count(), 1);
+        QCOMPARE(reports.first().at(0).value<ErrorCategory>(), ErrorCategory::Connection);
+        QCOMPARE(reports.first().at(1).value<ErrorSeverity>(), ErrorSeverity::Warning);
+        QVERIFY(reports.first().at(3).toString().contains("no route"));
+
+        type('a');
+        settle();
+        type('a');
+        mock_->mockEmitInputEventsFailed("no route");
+        QCOMPARE(reports.count(), 2);
+    }
+
+    void testReleaseAll_afterAFailure_triesToReleaseEverything()
+    {
+        press(Qt::Key_A, "a");
+        mock_->mockEmitInputEventsFailed("no route");
+        time_->advance(KeyboardInputService::BatchGap);
+        mock_->mockTakeInputRequests();
+
+        service_->releaseAll();
+
+        QCOMPARE(mock_->mockTakeInputRequests(), QStringList{"release_all"});
+    }
+
+    void testEndConnection_failureToRelease_isNotReported()
+    {
+        QSignalSpy reports(service_.get(), &IErrorEmitter::errorReported);
+        press(Qt::Key_A, "a");
+        settle();
+
+        service_->endConnection();
+        QCOMPARE(mock_->mockTakeInputRequests().last(), QString("-a"));
+        mock_->mockEmitInputEventsFailed("gone");
+
+        QCOMPARE(reports.count(), 0);
+    }
+
+    // ========== Devices without the command ==========
+
+    void testUnsupported_typesWhatWasWaitingIntoTheKeyboardBuffer()
+    {
+        QSignalSpy sent(service_.get(), &KeyboardInputService::keySent);
+        QSignalSpy reports(service_.get(), &IErrorEmitter::errorReported);
+        QSignalSpy idle(service_.get(), &KeyboardInputService::idle);
+        type('a');
+        type('b');
+
+        mock_->mockEmitInputEventsUnsupported();
+
+        QCOMPARE(sent.count(), 2);
+        QCOMPARE(sent.at(0).first().value<quint8>(), quint8('A'));
+        QCOMPARE(sent.at(1).first().value<quint8>(), quint8('B'));
         QCOMPARE(mock_->mockGetWriteMemCallCount(), 2);
+        QCOMPARE(reports.count(), 0);
+        QCOMPARE(idle.count(), 1);
+        time_->advance(1s);
+        QCOMPARE(mock_->mockTakeInputRequests(), QStringList{"+a"});
     }
 
-    // ========== sendPetscii — address formatting ==========
-
-    void testSendPetsciiFirstCallUsesKeyboardBufferAddress()
+    void testUnsupported_isRememberedForTheConnection()
     {
-        // The mock tracks only the last call. To inspect the first call we reset
-        // after the first write by replacing with a fresh mock, then re-verify.
-        // Instead, we verify by confirming the last (second) call is "00c6".
-        service_->sendPetscii(13);
-
-        // Second call writes the buffer length counter
-        QCOMPARE(mock_->mockLastWriteMemAddress(), QString("00c6"));
-    }
-
-    void testSendPetsciiFirstCallUsesKeyboardBufferAddressViaInterception()
-    {
-        // To inspect the first writeMem address independently, we use a counting
-        // mock that we reset after call #1 and then call sendPetscii a second
-        // time with the same value — instead, verify address "0277" appears before
-        // we see "00c6" by checking total call sequence via counts on a fresh mock.
-        mock_->mockReset();
-        service_->sendPetscii(65);
-
-        // After exactly 2 calls the last address must be "00c6" (buffer length)
+        findUnsupported();
+        type('a');
+        QCOMPARE(mock_->mockTakeInputRequests(), QStringList());
         QCOMPARE(mock_->mockGetWriteMemCallCount(), 2);
+
+        service_->beginConnection();
+        type('a');
+        QCOMPARE(mock_->mockTakeInputRequests(), QStringList{"+a"});
+    }
+
+    void testUnsupported_isForgottenForAnotherDevice()
+    {
+        findUnsupported();
+        mock_->setHost("second-device");
+        type('a');
+        QCOMPARE(mock_->mockTakeInputRequests(), QStringList{"+a"});
+    }
+
+    void testAnswerFromBeforeANewConnection_saysNothingAboutIt()
+    {
+        type('a');
+        service_->beginConnection();
+        mock_->mockEmitInputEventsUnsupported();
+        settle();
+        type('b');
+        settle();
+        QCOMPARE(mock_->mockTakeInputRequests(), QStringList({"+a", "-a", "+b", "-b"}));
+        QCOMPARE(mock_->mockGetWriteMemCallCount(), 0);
+    }
+
+    void testUnsupported_hostAutoRepeatRepeatsTheKey()
+    {
+        findUnsupported();
+        QSignalSpy sent(service_.get(), &KeyboardInputService::keySent);
+        press(Qt::Key_Right);
+        press(Qt::Key_Right, {}, {}, true);
+        time_->advance(KeyboardInputService::BufferGap);
+        QCOMPARE(sent.count(), 2);
+    }
+
+    void testUnsupported_fastTypingGoesInOneBlock()
+    {
+        findUnsupported();
+        type('a');
         QCOMPARE(mock_->mockLastWriteMemAddress(), QString("00c6"));
+        QCOMPARE(mock_->mockLastWriteMemData(), QByteArray(1, 1));
+        type('b');
+        type('c');
+        QCOMPARE(mock_->mockGetWriteMemCallCount(), 2);
+
+        time_->advance(KeyboardInputService::BufferGap);
+
+        QCOMPARE(mock_->mockGetWriteMemCallCount(), 4);
+        QCOMPARE(mock_->mockLastWriteMemData(), QByteArray(1, 2));
     }
 
-    void testSendPetsciiBufferAddressFormattedAs0277()
+    void testUnsupported_petsciiOfKeys_data()
     {
-        // Verify the address constant matches what the implementation formats
-        // KeyboardBufferAddress = 0x0277 formatted as 4-hex lowercase = "0277"
-        QCOMPARE(KeyboardInputService::KeyboardBufferAddress, static_cast<quint16>(0x0277));
-
-        // The last call goes to "00c6"; verify constant matches too
-        QCOMPARE(KeyboardInputService::BufferLengthAddress, static_cast<quint16>(0x00C6));
+        QTest::addColumn<int>("key");
+        QTest::addColumn<QString>("text");
+        QTest::addColumn<int>("modifiers");
+        QTest::addColumn<int>("petscii");
+        const int plain = int(Qt::NoModifier);
+        QTest::newRow("Return") << int(Qt::Key_Return) << "" << plain << 13;
+        QTest::newRow("Backspace") << int(Qt::Key_Backspace) << "" << plain << 20;
+        QTest::newRow("Delete") << int(Qt::Key_Delete) << "" << plain << 20;
+        QTest::newRow("Home") << int(Qt::Key_Home) << "" << plain << 19;
+        QTest::newRow("Shift+Home") << int(Qt::Key_Home) << "" << int(Qt::ShiftModifier) << 147;
+        QTest::newRow("Up") << int(Qt::Key_Up) << "" << plain << 145;
+        QTest::newRow("Down") << int(Qt::Key_Down) << "" << plain << 17;
+        QTest::newRow("Left") << int(Qt::Key_Left) << "" << plain << 157;
+        QTest::newRow("Right") << int(Qt::Key_Right) << "" << plain << 29;
+        QTest::newRow("F1") << int(Qt::Key_F1) << "" << plain << 133;
+        QTest::newRow("F2") << int(Qt::Key_F2) << "" << plain << 137;
+        QTest::newRow("F3") << int(Qt::Key_F3) << "" << plain << 134;
+        QTest::newRow("F4") << int(Qt::Key_F4) << "" << plain << 138;
+        QTest::newRow("F5") << int(Qt::Key_F5) << "" << plain << 135;
+        QTest::newRow("F6") << int(Qt::Key_F6) << "" << plain << 139;
+        QTest::newRow("F7") << int(Qt::Key_F7) << "" << plain << 136;
+        QTest::newRow("F8") << int(Qt::Key_F8) << "" << plain << 140;
+        QTest::newRow("Escape") << int(Qt::Key_Escape) << "" << plain << 3;
+        QTest::newRow("Insert") << int(Qt::Key_Insert) << "" << plain << 148;
+        QTest::newRow("a") << int(Qt::Key_A) << "a" << plain << 65;
+        QTest::newRow("A") << int(Qt::Key_A) << "A" << int(Qt::ShiftModifier) << 65;
+        QTest::newRow("quote") << int(Qt::Key_QuoteDbl) << "\"" << int(Qt::ShiftModifier) << 34;
+        QTest::newRow("pound") << int(Qt::Key_sterling) << QString(QChar(0xa3)) << plain << 92;
     }
 
-    void testSendPetsciiSecondCallAddressIs00c6()
+    void testUnsupported_petsciiOfKeys()
     {
-        service_->sendPetscii(65);
+        QFETCH(int, key);
+        QFETCH(QString, text);
+        QFETCH(int, modifiers);
+        QFETCH(int, petscii);
+        findUnsupported();
+        QSignalSpy sent(service_.get(), &KeyboardInputService::keySent);
 
-        QCOMPARE(mock_->mockLastWriteMemAddress(), QString("00c6"));
+        QVERIFY(press(key, text, Qt::KeyboardModifiers::fromInt(modifiers)));
+
+        QCOMPARE(sent.count(), 1);
+        QCOMPARE(int(sent.first().first().value<quint8>()), petscii);
     }
 
-    // ========== sendPetscii — data payloads ==========
-
-    void testSendPetsciiSecondCallDataIsOne()
+    void testUnsupported_keysWithoutACharacter_areNotHandled()
     {
-        service_->sendPetscii(65);
-
-        QByteArray expected;
-        expected.append(static_cast<char>(1));
-        QCOMPARE(mock_->mockLastWriteMemData(), expected);
+        findUnsupported();
+        QVERIFY(!press(Qt::Key_F12));
+        QVERIFY(!press(Qt::Key_PageUp));
+        QVERIFY(!press(Qt::Key_Shift));
+        QCOMPARE(mock_->mockGetWriteMemCallCount(), 0);
     }
 
-    void testSendPetsciiFirstCallDataContainsPetsciiByteVerifiedViaFreshSpy()
+    // ========== Keyboard buffer ==========
+
+    void testSendPetscii_writesTheCharacterAndThenTheLength()
     {
-        // The first call carries the PETSCII byte. We verify indirectly: after the
-        // second call data is 0x01 (buffer length = 1). The only way the C64 gets
-        // the character is via the first call, so the test verifies the *total*
-        // write count and that the char makes it into keySent.
-        QSignalSpy spy(service_, &KeyboardInputService::keySent);
+        QSignalSpy sent(service_.get(), &KeyboardInputService::keySent);
 
         service_->sendPetscii(42);
 
         QCOMPARE(mock_->mockGetWriteMemCallCount(), 2);
-        QCOMPARE(spy.count(), 1);
-        QCOMPARE(spy.first().first().value<quint8>(), static_cast<quint8>(42));
+        QCOMPARE(mock_->mockLastWriteMemAddress(), QString("00c6"));
+        QCOMPARE(mock_->mockLastWriteMemData(), QByteArray(1, 1));
+        QCOMPARE(sent.count(), 1);
+        QCOMPARE(sent.first().first().value<quint8>(), quint8(42));
     }
 
-    // ========== sendPetscii — keySent signal ==========
-
-    void testSendPetsciiEmitsKeySentWithCorrectCode()
+    void testSendText_sendsUppercasePetsciiTenCharactersAtATime()
     {
-        QSignalSpy spy(service_, &KeyboardInputService::keySent);
+        QSignalSpy sent(service_.get(), &KeyboardInputService::keySent);
 
-        service_->sendPetscii(13);
+        service_->sendText("ab0123456789");
+        QCOMPARE(sent.count(), 1);
+        time_->advance(KeyboardInputService::BufferGap);
+        QCOMPARE(sent.count(), 11);
+        time_->advance(KeyboardInputService::BufferGap);
 
-        QCOMPARE(spy.count(), 1);
-        QCOMPARE(spy.first().first().value<quint8>(), static_cast<quint8>(13));
+        QByteArray petscii;
+        for (const QList<QVariant> &arguments : sent) {
+            petscii.append(static_cast<char>(arguments.first().value<quint8>()));
+        }
+        QCOMPARE(petscii, QByteArray("AB0123456789"));
+        QCOMPARE(mock_->mockGetWriteMemCallCount(), 6);
     }
 
-    void testSendPetsciiEmitsKeySentForArbitraryCode()
-    {
-        QSignalSpy spy(service_, &KeyboardInputService::keySent);
-
-        service_->sendPetscii(65);
-
-        QCOMPARE(spy.count(), 1);
-        QCOMPARE(spy.first().first().value<quint8>(), static_cast<quint8>(65));
-    }
-
-    // ========== sendText ==========
-
-    void testSendTextTwoLettersMakesFourWriteMemCalls()
-    {
-        service_->sendText("AB");
-
-        // 2 writeMem calls per character
-        QCOMPARE(mock_->mockGetWriteMemCallCount(), 4);
-    }
-
-    void testSendTextLowercaseConvertsToUppercasePetscii()
-    {
-        QSignalSpy spy(service_, &KeyboardInputService::keySent);
-
-        service_->sendText("ab");
-
-        QCOMPARE(spy.count(), 2);
-        QCOMPARE(spy.at(0).first().value<quint8>(), static_cast<quint8>(65));  // 'A'
-        QCOMPARE(spy.at(1).first().value<quint8>(), static_cast<quint8>(66));  // 'B'
-    }
-
-    void testSendTextUppercasePassesThroughUnchanged()
-    {
-        QSignalSpy spy(service_, &KeyboardInputService::keySent);
-
-        service_->sendText("AB");
-
-        QCOMPARE(spy.count(), 2);
-        QCOMPARE(spy.at(0).first().value<quint8>(), static_cast<quint8>(65));  // 'A'
-        QCOMPARE(spy.at(1).first().value<quint8>(), static_cast<quint8>(66));  // 'B'
-    }
-
-    void testSendTextEmptyStringMakesNoWriteMemCalls()
+    void testSendText_empty_writesNothing()
     {
         service_->sendText("");
-
         QCOMPARE(mock_->mockGetWriteMemCallCount(), 0);
     }
 
-    void testSendTextDigitsPassThroughUnchanged()
+    // ========== Without a REST client ==========
+
+    void testNoRestClient_keyPressIsReported()
     {
-        QSignalSpy spy(service_, &KeyboardInputService::keySent);
+        KeyboardInputService service(nullptr);
+        QSignalSpy reports(&service, &IErrorEmitter::errorReported);
+        QSignalSpy sent(&service, &KeyboardInputService::keySent);
 
-        service_->sendText("09");
+        QKeyEvent down(QEvent::KeyPress, Qt::Key_A, Qt::NoModifier, "a");
+        service.handleKeyPress(&down);
+        QKeyEvent up(QEvent::KeyRelease, Qt::Key_A, Qt::NoModifier, "a");
+        service.handleKeyRelease(&up);
+        service.releaseAll();
 
-        QCOMPARE(spy.count(), 2);
-        QCOMPARE(spy.at(0).first().value<quint8>(), static_cast<quint8>('0'));
-        QCOMPARE(spy.at(1).first().value<quint8>(), static_cast<quint8>('9'));
+        QCOMPARE(reports.count(), 1);
+        QVERIFY(reports.first().at(3).toString().contains("REST client"));
+        QCOMPARE(sent.count(), 0);
     }
-
-    // ========== handleKeyPress — return key ==========
-
-    void testHandleKeyPressReturnReturnsTrueAndEmitsKeySent13()
-    {
-        QSignalSpy spy(service_, &KeyboardInputService::keySent);
-        QKeyEvent event(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
-
-        bool handled = service_->handleKeyPress(&event);
-
-        QVERIFY(handled);
-        QCOMPARE(spy.count(), 1);
-        QCOMPARE(spy.first().first().value<quint8>(), static_cast<quint8>(13));
-    }
-
-    // ========== handleKeyPress — Backspace ==========
-
-    void testHandleKeyPressBackspaceReturnsTrueAndEmitsKeySent20()
-    {
-        QSignalSpy spy(service_, &KeyboardInputService::keySent);
-        QKeyEvent event(QEvent::KeyPress, Qt::Key_Backspace, Qt::NoModifier);
-
-        bool handled = service_->handleKeyPress(&event);
-
-        QVERIFY(handled);
-        QCOMPARE(spy.count(), 1);
-        QCOMPARE(spy.first().first().value<quint8>(), static_cast<quint8>(20));
-    }
-
-    // ========== handleKeyPress — Delete ==========
-
-    void testHandleKeyPressDeleteReturnsTrueAndEmitsKeySent20()
-    {
-        QSignalSpy spy(service_, &KeyboardInputService::keySent);
-        QKeyEvent event(QEvent::KeyPress, Qt::Key_Delete, Qt::NoModifier);
-
-        bool handled = service_->handleKeyPress(&event);
-
-        QVERIFY(handled);
-        QCOMPARE(spy.count(), 1);
-        QCOMPARE(spy.first().first().value<quint8>(), static_cast<quint8>(20));
-    }
-
-    // ========== handleKeyPress — Home ==========
-
-    void testHandleKeyPressHomeReturnsTrueAndEmitsKeySent19()
-    {
-        QSignalSpy spy(service_, &KeyboardInputService::keySent);
-        QKeyEvent event(QEvent::KeyPress, Qt::Key_Home, Qt::NoModifier);
-
-        bool handled = service_->handleKeyPress(&event);
-
-        QVERIFY(handled);
-        QCOMPARE(spy.count(), 1);
-        QCOMPARE(spy.first().first().value<quint8>(), static_cast<quint8>(19));
-    }
-
-    void testHandleKeyPressShiftHomeReturnsTrueAndEmitsKeySent147()
-    {
-        QSignalSpy spy(service_, &KeyboardInputService::keySent);
-        QKeyEvent event(QEvent::KeyPress, Qt::Key_Home, Qt::ShiftModifier);
-
-        bool handled = service_->handleKeyPress(&event);
-
-        QVERIFY(handled);
-        QCOMPARE(spy.count(), 1);
-        QCOMPARE(spy.first().first().value<quint8>(), static_cast<quint8>(147));
-    }
-
-    // ========== handleKeyPress — cursor keys ==========
-
-    void testHandleKeyPressCursorUpEmitsKeySent145()
-    {
-        QSignalSpy spy(service_, &KeyboardInputService::keySent);
-        QKeyEvent event(QEvent::KeyPress, Qt::Key_Up, Qt::NoModifier);
-
-        bool handled = service_->handleKeyPress(&event);
-
-        QVERIFY(handled);
-        QCOMPARE(spy.first().first().value<quint8>(), static_cast<quint8>(145));
-    }
-
-    void testHandleKeyPressCursorDownEmitsKeySent17()
-    {
-        QSignalSpy spy(service_, &KeyboardInputService::keySent);
-        QKeyEvent event(QEvent::KeyPress, Qt::Key_Down, Qt::NoModifier);
-
-        bool handled = service_->handleKeyPress(&event);
-
-        QVERIFY(handled);
-        QCOMPARE(spy.first().first().value<quint8>(), static_cast<quint8>(17));
-    }
-
-    void testHandleKeyPressCursorLeftEmitsKeySent157()
-    {
-        QSignalSpy spy(service_, &KeyboardInputService::keySent);
-        QKeyEvent event(QEvent::KeyPress, Qt::Key_Left, Qt::NoModifier);
-
-        bool handled = service_->handleKeyPress(&event);
-
-        QVERIFY(handled);
-        QCOMPARE(spy.first().first().value<quint8>(), static_cast<quint8>(157));
-    }
-
-    void testHandleKeyPressCursorRightEmitsKeySent29()
-    {
-        QSignalSpy spy(service_, &KeyboardInputService::keySent);
-        QKeyEvent event(QEvent::KeyPress, Qt::Key_Right, Qt::NoModifier);
-
-        bool handled = service_->handleKeyPress(&event);
-
-        QVERIFY(handled);
-        QCOMPARE(spy.first().first().value<quint8>(), static_cast<quint8>(29));
-    }
-
-    // ========== handleKeyPress — function keys ==========
-
-    void testHandleKeyPressF1EmitsKeySent133()
-    {
-        QSignalSpy spy(service_, &KeyboardInputService::keySent);
-        QKeyEvent event(QEvent::KeyPress, Qt::Key_F1, Qt::NoModifier);
-
-        QVERIFY(service_->handleKeyPress(&event));
-        QCOMPARE(spy.first().first().value<quint8>(), static_cast<quint8>(133));
-    }
-
-    void testHandleKeyPressF2EmitsKeySent137()
-    {
-        QSignalSpy spy(service_, &KeyboardInputService::keySent);
-        QKeyEvent event(QEvent::KeyPress, Qt::Key_F2, Qt::NoModifier);
-
-        QVERIFY(service_->handleKeyPress(&event));
-        QCOMPARE(spy.first().first().value<quint8>(), static_cast<quint8>(137));
-    }
-
-    void testHandleKeyPressF3EmitsKeySent134()
-    {
-        QSignalSpy spy(service_, &KeyboardInputService::keySent);
-        QKeyEvent event(QEvent::KeyPress, Qt::Key_F3, Qt::NoModifier);
-
-        QVERIFY(service_->handleKeyPress(&event));
-        QCOMPARE(spy.first().first().value<quint8>(), static_cast<quint8>(134));
-    }
-
-    void testHandleKeyPressF4EmitsKeySent138()
-    {
-        QSignalSpy spy(service_, &KeyboardInputService::keySent);
-        QKeyEvent event(QEvent::KeyPress, Qt::Key_F4, Qt::NoModifier);
-
-        QVERIFY(service_->handleKeyPress(&event));
-        QCOMPARE(spy.first().first().value<quint8>(), static_cast<quint8>(138));
-    }
-
-    void testHandleKeyPressF5EmitsKeySent135()
-    {
-        QSignalSpy spy(service_, &KeyboardInputService::keySent);
-        QKeyEvent event(QEvent::KeyPress, Qt::Key_F5, Qt::NoModifier);
-
-        QVERIFY(service_->handleKeyPress(&event));
-        QCOMPARE(spy.first().first().value<quint8>(), static_cast<quint8>(135));
-    }
-
-    void testHandleKeyPressF6EmitsKeySent139()
-    {
-        QSignalSpy spy(service_, &KeyboardInputService::keySent);
-        QKeyEvent event(QEvent::KeyPress, Qt::Key_F6, Qt::NoModifier);
-
-        QVERIFY(service_->handleKeyPress(&event));
-        QCOMPARE(spy.first().first().value<quint8>(), static_cast<quint8>(139));
-    }
-
-    void testHandleKeyPressF7EmitsKeySent136()
-    {
-        QSignalSpy spy(service_, &KeyboardInputService::keySent);
-        QKeyEvent event(QEvent::KeyPress, Qt::Key_F7, Qt::NoModifier);
-
-        QVERIFY(service_->handleKeyPress(&event));
-        QCOMPARE(spy.first().first().value<quint8>(), static_cast<quint8>(136));
-    }
-
-    void testHandleKeyPressF8EmitsKeySent140()
-    {
-        QSignalSpy spy(service_, &KeyboardInputService::keySent);
-        QKeyEvent event(QEvent::KeyPress, Qt::Key_F8, Qt::NoModifier);
-
-        QVERIFY(service_->handleKeyPress(&event));
-        QCOMPARE(spy.first().first().value<quint8>(), static_cast<quint8>(140));
-    }
-
-    // ========== handleKeyPress — Escape ==========
-
-    void testHandleKeyPressEscapeReturnsTrueAndEmitsKeySent3()
-    {
-        QSignalSpy spy(service_, &KeyboardInputService::keySent);
-        QKeyEvent event(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
-
-        bool handled = service_->handleKeyPress(&event);
-
-        QVERIFY(handled);
-        QCOMPARE(spy.first().first().value<quint8>(), static_cast<quint8>(3));
-    }
-
-    // ========== handleKeyPress — Insert ==========
-
-    void testHandleKeyPressInsertReturnsTrueAndEmitsKeySent148()
-    {
-        QSignalSpy spy(service_, &KeyboardInputService::keySent);
-        QKeyEvent event(QEvent::KeyPress, Qt::Key_Insert, Qt::NoModifier);
-
-        bool handled = service_->handleKeyPress(&event);
-
-        QVERIFY(handled);
-        QCOMPARE(spy.first().first().value<quint8>(), static_cast<quint8>(148));
-    }
-
-    // ========== handleKeyPress — regular letter ==========
-
-    void testHandleKeyPressLetterAReturnsTrueAndSendsPetscii65()
-    {
-        QSignalSpy spy(service_, &KeyboardInputService::keySent);
-        QKeyEvent event(QEvent::KeyPress, Qt::Key_A, Qt::NoModifier, "A");
-
-        bool handled = service_->handleKeyPress(&event);
-
-        QVERIFY(handled);
-        QCOMPARE(spy.first().first().value<quint8>(), static_cast<quint8>(65));
-    }
-
-    void testHandleKeyPressLowercaseLetterConvertsToUpperPetscii()
-    {
-        QSignalSpy spy(service_, &KeyboardInputService::keySent);
-        QKeyEvent event(QEvent::KeyPress, Qt::Key_A, Qt::NoModifier, "a");
-
-        bool handled = service_->handleKeyPress(&event);
-
-        QVERIFY(handled);
-        QCOMPARE(spy.first().first().value<quint8>(), static_cast<quint8>(65));
-    }
-
-    // ========== handleKeyPress — unhandled key ==========
-
-    void testHandleKeyPressF12ReturnsFalse()
-    {
-        QKeyEvent event(QEvent::KeyPress, Qt::Key_F12, Qt::NoModifier);
-
-        bool handled = service_->handleKeyPress(&event);
-
-        QVERIFY(!handled);
-    }
-
-    void testHandleKeyPressF12MakesNoWriteMemCalls()
-    {
-        QKeyEvent event(QEvent::KeyPress, Qt::Key_F12, Qt::NoModifier);
-
-        service_->handleKeyPress(&event);
-
-        QCOMPARE(mock_->mockGetWriteMemCallCount(), 0);
-    }
-
-    void testHandleKeyPressF12DoesNotEmitKeySent()
-    {
-        QSignalSpy spy(service_, &KeyboardInputService::keySent);
-        QKeyEvent event(QEvent::KeyPress, Qt::Key_F12, Qt::NoModifier);
-
-        service_->handleKeyPress(&event);
-
-        QCOMPARE(spy.count(), 0);
-    }
-
-    // ========== mockReset properly resets call counts ==========
-
-    void testMockResetClearsWriteMemCallCount()
-    {
-        service_->sendPetscii(65);
-        QCOMPARE(mock_->mockGetWriteMemCallCount(), 2);
-
-        mock_->mockReset();
-
-        QCOMPARE(mock_->mockGetWriteMemCallCount(), 0);
-    }
-
-    void testMockResetClearsLastWriteMemAddress()
-    {
-        service_->sendPetscii(65);
-        QVERIFY(!mock_->mockLastWriteMemAddress().isEmpty());
-
-        mock_->mockReset();
-
-        QVERIFY(mock_->mockLastWriteMemAddress().isEmpty());
-    }
-
-    void testMockResetClearsLastWriteMemData()
-    {
-        service_->sendPetscii(65);
-        QVERIFY(!mock_->mockLastWriteMemData().isEmpty());
-
-        mock_->mockReset();
-
-        QVERIFY(mock_->mockLastWriteMemData().isEmpty());
-    }
-
-    void testMockResetAllowsCleanSubsequentTest()
-    {
-        service_->sendPetscii(65);
-        mock_->mockReset();
-
-        service_->sendPetscii(13);
-
-        // After reset and a fresh send, count must be exactly 2
-        QCOMPARE(mock_->mockGetWriteMemCallCount(), 2);
-    }
-
-    // ========== keySent signal verification via QSignalSpy ==========
-
-    void testKeySentSignalCarriesCorrectPetsciiCodeForReturn()
-    {
-        QSignalSpy spy(service_, &KeyboardInputService::keySent);
-        QKeyEvent event(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
-
-        service_->handleKeyPress(&event);
-
-        QCOMPARE(spy.count(), 1);
-        QCOMPARE(spy.first().first().value<quint8>(), static_cast<quint8>(13));
-    }
-
-    void testKeySentSignalCarriesCorrectPetsciiCodeForDirectSend()
-    {
-        QSignalSpy spy(service_, &KeyboardInputService::keySent);
-
-        service_->sendPetscii(147);
-
-        QCOMPARE(spy.count(), 1);
-        QCOMPARE(spy.first().first().value<quint8>(), static_cast<quint8>(147));
-    }
-
-    void testKeySentNotEmittedForUnmappedKey()
-    {
-        QSignalSpy spy(service_, &KeyboardInputService::keySent);
-        QKeyEvent event(QEvent::KeyPress, Qt::Key_F12, Qt::NoModifier);
-
-        service_->handleKeyPress(&event);
-
-        QCOMPARE(spy.count(), 0);
-    }
-
-private:
-    MockRestClient *mock_ = nullptr;
-    KeyboardInputService *service_ = nullptr;
 };
 
 QTEST_MAIN(TestKeyboardInputService)

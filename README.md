@@ -27,6 +27,7 @@ Available for:
 - **Transfer queue** with progress tracking for multiple file transfers
 - **Create folders** on the device
 - **Reset** the C64 machine
+- **Type and play from your own keyboard** while watching the C64 in the View screen ([see below](#using-your-keyboard-as-the-c64s))
 - **Test connection** to verify device connectivity before saving preferences
 - **Secure password storage** using macOS Keychain (Windows Credential Manager coming soon)
 
@@ -48,6 +49,30 @@ Available for:
 4. Click **Test Connection** to verify connectivity
 5. Click **OK** to save (password is stored securely in your system keychain)
 6. Click **Connect** and enjoy!
+
+## Using Your Keyboard as the C64's
+
+In the **View** screen, click the picture. "KEYS TO C64" appears, and from then on your keyboard is the C64's: keys stay down for as long as you hold them, so games work as well as BASIC. Click elsewhere, or press Tab, to stop.
+
+Type characters as usual; you get the character you typed, wherever it sits on a C64 keyboard. These keys stand for the ones your keyboard does not have:
+
+| Your keyboard | C64 |
+|---------------|-----|
+| Esc | RUN/STOP (in full screen, Esc leaves full screen instead) |
+| Page Up | RESTORE |
+| Control | CTRL |
+| Alt, or Option on a Mac | Commodore key |
+| Backspace or Delete | INST/DEL |
+| Insert | SHIFT + INST/DEL (insert) |
+| Home | CLR/HOME; with Shift it clears the screen |
+| F1 to F8 | F1 to F8 |
+| `\` or `£` | £ |
+| `^` | ↑ (up arrow) |
+| `_` | ← (left arrow) |
+
+On a Mac, Command shortcuts stay with your Mac, and so do those with the Windows key on other computers. r64u's own shortcuts also come first.
+
+This needs a Commodore 64 Ultimate or Ultimate 64 with firmware that has the `machine:input` command (seen working on 1.2.1). With older firmware, and with the 1541 Ultimate cartridges, r64u falls back to typing characters one after another. That works in BASIC and programs like it, but not in most games, and without RESTORE, CTRL and the Commodore key.
 
 ## Building from Source
 

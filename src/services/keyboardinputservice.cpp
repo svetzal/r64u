@@ -9,19 +9,223 @@
 
 #include "utils/logging.h"
 
-KeyboardInputService::KeyboardInputService(IRestClient *restClient, QObject *parent)
-    : IErrorEmitter(parent), restClient_(restClient)
+#include <QTimer>
+
+#include <utility>
+
+using c64inputcore::InputEvent;
+
+namespace {
+
+hostkeycore::HostKey toHostKey(const QKeyEvent &event)
 {
+    return {event.key(), event.text(), event.modifiers(), event.nativeScanCode(),
+            event.nativeVirtualKey()};
+}
+
+QString toHexAddress(quint16 address)
+{
+    return QStringLiteral("%1").arg(address, 4, 16, QLatin1Char('0'));
+}
+
+}  // namespace
+
+KeyboardInputService::KeyboardInputService(IRestClient *restClient, QObject *parent)
+    : IErrorEmitter(parent), restClient_(restClient),
+      schedule_([this](std::chrono::milliseconds delay, std::function<void()> callback) {
+          QTimer::singleShot(delay, Qt::PreciseTimer, this, std::move(callback));
+      })
+{
+    if (!restClient_) {
+        return;
+    }
+    connect(restClient_, &IRestClient::inputEventsSent, this, &KeyboardInputService::onEventsSent);
+    connect(restClient_, &IRestClient::inputEventsFailed, this,
+            &KeyboardInputService::onEventsFailed);
+    connect(restClient_, &IRestClient::inputEventsUnsupported, this,
+            &KeyboardInputService::onEventsUnsupported);
 }
 
 bool KeyboardInputService::handleKeyPress(QKeyEvent *event)
 {
-    quint8 petscii = keyToPetscii(event);
-    if (petscii != 0) {
+    const hostkeycore::HostKey hostKey = toHostKey(*event);
+    const auto stroke = hostkeycore::toC64(hostKey);
+    if (!stroke) {
+        return false;
+    }
+
+    const quint8 petscii = keyToPetscii(event);
+    if (restClient_) {
+        noticeHostChange();
+    }
+    if (!restClient_ || support_ == Support::Absent) {
+        // Nothing is held down this way, so only the host's auto-repeat repeats a key
+        if (petscii == 0) {
+            return false;
+        }
         sendPetscii(petscii);
         return true;
     }
+    if (event->isAutoRepeat()) {
+        return true;
+    }
+
+    connectionEnded_ = false;
+    if (support_ == Support::Unknown && petscii != 0) {
+        unconfirmed_.append(static_cast<char>(petscii));
+    }
+    if (heldKeysUnknown_) {
+        heldKeysUnknown_ = false;
+        pending_ << InputEvent{};
+    }
+    enqueue(tracker_.press(hostkeycore::identify(hostKey), *stroke,
+                           event->modifiers().testFlag(Qt::ShiftModifier)));
+    return true;
+}
+
+void KeyboardInputService::handleKeyRelease(QKeyEvent *event)
+{
+    if (!event->isAutoRepeat()) {
+        enqueue(tracker_.release(hostkeycore::identify(toHostKey(*event))));
+    }
+}
+
+void KeyboardInputService::releaseAll()
+{
+    if (heldKeysUnknown_) {
+        heldKeysUnknown_ = false;
+        tracker_.clear();
+        enqueue({InputEvent{}});
+        return;
+    }
+    enqueue(tracker_.releaseAll());
+}
+
+void KeyboardInputService::endConnection()
+{
+    connectionEnded_ = true;
+    releaseAll();
+}
+
+void KeyboardInputService::beginConnection()
+{
+    support_ = Support::Unknown;
+    connectionEnded_ = false;
+    failureReported_ = false;
+    requestIsOutdated_ = requestInFlight_;
+    unconfirmed_.clear();
+}
+
+void KeyboardInputService::noticeHostChange()
+{
+    const QString host = restClient_->host();
+    if (host == host_) {
+        return;
+    }
+    host_ = host;
+    beginConnection();
+
+    // A request that presses nothing still goes to the device the keys were pressed on
+    pending_.clear();
+    if (!tracker_.isEmpty()) {
+        pending_ << InputEvent{};
+    }
+    tracker_.clear();
+    heldKeysUnknown_ = false;
+}
+
+void KeyboardInputService::enqueue(const QList<InputEvent> &events)
+{
+    pending_ << events;
+    sendNextBatch();
+}
+
+void KeyboardInputService::sendNextBatch()
+{
+    if (requestInFlight_ || !gapElapsed_ || pending_.isEmpty()) {
+        return;
+    }
+    const QList<InputEvent> batch = c64inputcore::takeNextBatch(pending_);
+    requestInFlight_ = true;
+    requestIsOutdated_ = false;
+    requestPressesKeys_ = c64inputcore::pressesKeys(batch);
+    requestNeedsGap_ = !c64inputcore::changesOnlyModifiers(batch);
+    restClient_->sendInputEvents(batch);
+}
+
+bool KeyboardInputService::acceptAnswer()
+{
+    requestInFlight_ = false;
+    if (requestNeedsGap_) {
+        gapElapsed_ = false;
+        schedule_(BatchGap, [this]() {
+            gapElapsed_ = true;
+            sendNextBatch();
+        });
+    }
+    if (!requestIsOutdated_) {
+        return true;
+    }
+    sendNextBatch();
+    becomeIdle();
     return false;
+}
+
+void KeyboardInputService::onEventsSent()
+{
+    if (!acceptAnswer()) {
+        return;
+    }
+    support_ = Support::Present;
+    failureReported_ = false;
+    unconfirmed_.clear();
+    sendNextBatch();
+    becomeIdle();
+}
+
+void KeyboardInputService::onEventsFailed(const QString &error)
+{
+    if (!acceptAnswer()) {
+        return;
+    }
+    qCWarning(LogDevice) << "Key events did not reach the device:" << error;
+
+    // What is waiting builds on key states that may never have come about
+    pending_.clear();
+    unconfirmed_.clear();
+    tracker_.clear();
+    heldKeysUnknown_ = true;
+
+    const bool isFarewell = connectionEnded_ && !requestPressesKeys_;
+    if (!failureReported_ && !isFarewell) {
+        failureReported_ = true;
+        emit errorReported(ErrorCategory::Connection, ErrorSeverity::Warning, tr("Keyboard Error"),
+                           tr("Your key presses did not reach the C64: %1").arg(error));
+    }
+    becomeIdle();
+}
+
+void KeyboardInputService::onEventsUnsupported()
+{
+    if (!acceptAnswer()) {
+        return;
+    }
+    qCInfo(LogDevice) << "The device has no machine:input command;"
+                      << "typing through the keyboard buffer instead";
+    support_ = Support::Absent;
+    pending_.clear();
+    tracker_.clear();
+    heldKeysUnknown_ = false;
+    typed_ += std::exchange(unconfirmed_, {});
+    writeKeyboardBuffer();
+    becomeIdle();
+}
+
+void KeyboardInputService::becomeIdle()
+{
+    if (isIdle()) {
+        emit idle();
+    }
 }
 
 void KeyboardInputService::sendPetscii(quint8 petscii)
@@ -32,25 +236,32 @@ void KeyboardInputService::sendPetscii(quint8 petscii)
                            tr("No REST client configured"));
         return;
     }
+    typed_.append(static_cast<char>(petscii));
+    writeKeyboardBuffer();
+}
 
-    LOG_VERBOSE() << "KeyboardInputService: Sending PETSCII" << petscii << "("
-                  << QChar(petscii > 31 && petscii < 127 ? petscii : '?') << ")";
+void KeyboardInputService::writeKeyboardBuffer()
+{
+    if (!bufferGapElapsed_ || typed_.isEmpty()) {
+        return;
+    }
+    const QByteArray characters = typed_.left(MaxBufferSize);
+    typed_.remove(0, characters.size());
 
-    // Write the character to the keyboard buffer
-    // We write to position 0 and set buffer length to 1
-    // The KERNAL will consume it on the next scan
-    QByteArray bufferData;
-    bufferData.append(static_cast<char>(petscii));
+    LOG_VERBOSE() << "KeyboardInputService: Writing PETSCII" << characters.toHex(' ');
+    restClient_->writeMem(toHexAddress(KeyboardBufferAddress), characters);
+    restClient_->writeMem(toHexAddress(BufferLengthAddress),
+                          QByteArray(1, static_cast<char>(characters.size())));
 
-    // Write character to buffer at $0277
-    restClient_->writeMem(QString("%1").arg(KeyboardBufferAddress, 4, 16, QChar('0')), bufferData);
+    bufferGapElapsed_ = false;
+    schedule_(BufferGap, [this]() {
+        bufferGapElapsed_ = true;
+        writeKeyboardBuffer();
+    });
 
-    // Set buffer length to 1 at $00C6
-    QByteArray lengthData;
-    lengthData.append(static_cast<char>(1));
-    restClient_->writeMem(QString("%1").arg(BufferLengthAddress, 4, 16, QChar('0')), lengthData);
-
-    emit keySent(petscii);
+    for (const char character : characters) {
+        emit keySent(static_cast<quint8>(character));
+    }
 }
 
 void KeyboardInputService::sendText(const QString &text)
@@ -64,7 +275,7 @@ void KeyboardInputService::sendText(const QString &text)
     }
 }
 
-quint8 KeyboardInputService::keyToPetscii(QKeyEvent *event) const
+quint8 KeyboardInputService::keyToPetscii(const QKeyEvent *event)
 {
     int key = event->key();
     Qt::KeyboardModifiers mods = event->modifiers();
@@ -214,6 +425,7 @@ quint8 KeyboardInputService::asciiToPetscii(char ascii)
     case '[':
         return 91;
     case '\\':
+    case static_cast<char>(0xA3):  // Pound sign in Latin-1
         return 92;
     case ']':
         return 93;

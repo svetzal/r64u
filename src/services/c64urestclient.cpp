@@ -256,6 +256,39 @@ void C64URestClient::typeText(const QString &text)
     }
 }
 
+void C64URestClient::sendInputEvents(const QList<c64inputcore::InputEvent> &events)
+{
+    const bool isForCurrentDevice = c64inputcore::pressesKeys(events) ||
+                                    inputDevice_.host.isEmpty() || inputDevice_.host == host_;
+    if (isForCurrentDevice) {
+        inputDevice_ = {host_, password_};
+    }
+
+    QNetworkRequest request = createRequest(inputDevice_, "/v1/machine:input");
+    request.setTransferTimeout(InputTimeoutMs);
+    const QByteArray body =
+        QJsonDocument(c64inputcore::toRequestBody(events)).toJson(QJsonDocument::Compact);
+    pendingInputRequests_ << networkManager_->post(request, body);
+}
+
+void C64URestClient::onInputReplyFinished(QNetworkReply *reply)
+{
+    constexpr int NotFound = 404;
+    constexpr int NotImplemented = 501;
+
+    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    const QString error = readTimedReply(reply);
+    if (status == NotFound || status == NotImplemented) {
+        qCDebug(LogDevice) << "REST input events are not supported:" << status << error;
+        emit inputEventsUnsupported();
+    } else if (!error.isEmpty()) {
+        qCDebug(LogDevice) << "REST input events failed:" << status << error;
+        emit inputEventsFailed(error);
+    } else {
+        emit inputEventsSent();
+    }
+}
+
 // Streams
 
 void C64URestClient::startStream(DeviceStream stream, const QString &target)
@@ -281,13 +314,7 @@ void C64URestClient::sendStreamRequest(const StreamRequest &request, const QStri
 
 void C64URestClient::onStreamReplyFinished(const StreamRequest &request, QNetworkReply *reply)
 {
-    QJsonObject json;
-    QString error = readReply(reply, json);
-    if (reply->error() == QNetworkReply::OperationCanceledError ||
-        reply->error() == QNetworkReply::TimeoutError) {
-        error = tr("The device did not answer in time");
-    }
-
+    const QString error = readTimedReply(reply);
     if (error.isEmpty()) {
         if (request.isStart) {
             emit streamStarted(request.stream);
@@ -410,12 +437,28 @@ QString C64URestClient::readReply(QNetworkReply *reply, QJsonObject &json)
            " - Response: " + QString::fromUtf8(data).left(ErrorResponsePreviewLength);
 }
 
+QString C64URestClient::readTimedReply(QNetworkReply *reply)
+{
+    QJsonObject json;
+    const QString error = readReply(reply, json);
+    if (reply->error() == QNetworkReply::OperationCanceledError ||
+        reply->error() == QNetworkReply::TimeoutError) {
+        return tr("The device did not answer in time");
+    }
+    return error;
+}
+
 void C64URestClient::onReplyFinished(QNetworkReply *reply)
 {
     reply->deleteLater();
 
     if (pendingStreamRequests_.contains(reply)) {
         onStreamReplyFinished(pendingStreamRequests_.take(reply), reply);
+        return;
+    }
+
+    if (pendingInputRequests_.remove(reply)) {
+        onInputReplyFinished(reply);
         return;
     }
 

@@ -333,13 +333,14 @@ void ViewPanel::setStreamingService(StreamingService *manager)
             &ViewPanel::onVideoFormatDetected);
 
     // Connect video display keyboard events to keyboard service
-    if (videoDisplayWidget_) {
-        connect(videoDisplayWidget_, &VideoDisplayWidget::keyPressed, this,
-                [this](QKeyEvent *event) {
-                    if (streamingService_ && streamingService_->keyboardInput()) {
-                        streamingService_->keyboardInput()->handleKeyPress(event);
-                    }
-                });
+    if (videoDisplayWidget_ && streamingService_->keyboardInput()) {
+        KeyboardInputService *keyboard = streamingService_->keyboardInput();
+        connect(videoDisplayWidget_, &VideoDisplayWidget::keyPressed, keyboard,
+                &KeyboardInputService::handleKeyPress);
+        connect(videoDisplayWidget_, &VideoDisplayWidget::keyReleased, keyboard,
+                &KeyboardInputService::handleKeyRelease);
+        connect(videoDisplayWidget_, &VideoDisplayWidget::keysAbandoned, keyboard,
+                &KeyboardInputService::releaseAll);
     }
 
     // Connect diagnostics service to widget

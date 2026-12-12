@@ -7,6 +7,7 @@
 #include <QJsonObject>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
+#include <QSet>
 
 /**
  * @brief REST API client for Ultimate 64/II+ devices.
@@ -42,6 +43,8 @@ public:
     static constexpr int ErrorResponsePreviewLength = 200;
     /// Request timeout in milliseconds
     static constexpr int RequestTimeoutMs = 15000;
+    /// Timeout for key presses, which are of no use when late
+    static constexpr int InputTimeoutMs = 3000;
 
     explicit C64URestClient(QObject *parent = nullptr);
     ~C64URestClient() override;
@@ -83,6 +86,8 @@ public:
      * For longer text, call multiple times with delays.
      */
     void typeText(const QString &text) override;
+
+    void sendInputEvents(const QList<c64inputcore::InputEvent> &events) override;
 
     void startStream(DeviceStream stream, const QString &target) override;
     void stopStream(DeviceStream stream) override;
@@ -140,6 +145,10 @@ private:
     [[nodiscard]] QNetworkRequest createRequest(const QString &endpoint) const;
     void sendStreamRequest(const StreamRequest &request, const QString &action);
     void onStreamReplyFinished(const StreamRequest &request, QNetworkReply *reply);
+    void onInputReplyFinished(QNetworkReply *reply);
+
+    /// As readReply(), but puts a timeout in plain words.
+    [[nodiscard]] static QString readTimedReply(QNetworkReply *reply);
 
     /// Reads a reply's JSON body into @p json. Returns the error text, empty on success.
     [[nodiscard]] static QString readReply(QNetworkReply *reply, QJsonObject &json);
@@ -162,9 +171,13 @@ private:
     /// The device last asked for a stream, which a host change must not lose track of.
     Device streamingDevice_;
 
+    /// The device that keys were last pressed on, which must also hear their release.
+    Device inputDevice_;
+
     // Operation tracking
     QHash<QNetworkReply *, QString> pendingOperations_;
     QHash<QNetworkReply *, StreamRequest> pendingStreamRequests_;
+    QSet<QNetworkReply *> pendingInputRequests_;
 };
 
 #endif  // C64URESTCLIENT_H

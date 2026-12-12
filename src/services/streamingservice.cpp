@@ -70,6 +70,17 @@ StreamingService::StreamingService(DeviceConnectionManager *connection,
             &StreamingService::onStreamsAccepted);
     connect(streamControl_, &IStreamControlService::startFailed, this,
             &StreamingService::onStartFailed);
+
+    if (keyboardInput_) {
+        connect(deviceConnection_, &DeviceConnectionManager::stateChanged, keyboardInput_,
+                [keyboard = keyboardInput_](DeviceConnectionManager::ConnectionState state) {
+                    if (state == DeviceConnectionManager::ConnectionState::Connected) {
+                        keyboard->beginConnection();
+                    } else {
+                        keyboard->endConnection();
+                    }
+                });
+    }
 }
 
 StreamingService *StreamingService::createDefault(DeviceConnectionManager *connection,
@@ -246,19 +257,36 @@ bool StreamingService::stopStreamingBeforeExit(std::chrono::milliseconds timeout
     if (isStreaming_) {
         stopStreaming();
     }
-    if (!streamControl_ || streamControl_->isIdle()) {
+    if (keyboardInput_) {
+        keyboardInput_->releaseAll();
+    }
+    const auto isSettled = [this]() {
+        return (!streamControl_ || streamControl_->isIdle()) &&
+               (!keyboardInput_ || keyboardInput_->isIdle());
+    };
+    if (isSettled()) {
         return true;
     }
 
     QEventLoop untilSettled;
-    connect(streamControl_, &IStreamControlService::idle, &untilSettled, &QEventLoop::quit);
+    const auto quitIfSettled = [&untilSettled, isSettled]() {
+        if (isSettled()) {
+            untilSettled.quit();
+        }
+    };
+    if (streamControl_) {
+        connect(streamControl_, &IStreamControlService::idle, &untilSettled, quitIfSettled);
+    }
+    if (keyboardInput_) {
+        connect(keyboardInput_, &KeyboardInputService::idle, &untilSettled, quitIfSettled);
+    }
     QTimer::singleShot(timeout, &untilSettled, &QEventLoop::quit);
     untilSettled.exec(QEventLoop::ExcludeUserInputEvents);
 
-    const bool settled = streamControl_->isIdle();
+    const bool settled = isSettled();
     if (!settled) {
-        qCWarning(LogStreaming) << "Stream stop requests still unanswered after" << timeout.count()
-                                << "ms; exiting anyway";
+        qCWarning(LogStreaming) << "Stream stops or key releases still unanswered after"
+                                << timeout.count() << "ms; exiting anyway";
     }
     return settled;
 }
@@ -310,6 +338,10 @@ void StreamingService::releaseStreamingResources()
 {
     videoWaitTimer_->stop();
     streamControl_->stopAllStreams();
+    if (keyboardInput_) {
+        // Without a picture nobody sees a key that is still held
+        keyboardInput_->releaseAll();
+    }
 
     // Disable diagnostics collection
     if (diagnostics_) {

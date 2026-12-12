@@ -120,18 +120,20 @@ public:
     /**
      * @brief Stops video and audio streaming.
      *
-     * Sends stop commands, closes receivers, and stops audio playback.
+     * Sends stop commands, closes receivers, stops audio playback, and releases every
+     * key held on the C64.
      */
     void stopStreaming();
 
     /**
      * @brief Stops streaming as the application exits, giving the device time to hear it.
      *
-     * The device keeps streaming until told to stop, and the stop commands only
-     * travel while the event loop runs. If streaming, this stops as stopStreaming()
-     * does; then, whether or not it was streaming, it runs a local event loop
-     * (ignoring user input) until every stream control command has settled or
-     * @p timeout elapses, so an unreachable device cannot hold up the exit.
+     * The device keeps streaming, and keeps holding keys down, until told to stop, and
+     * the commands for that only travel while the event loop runs. If streaming, this
+     * stops as stopStreaming() does; then, whether or not it was streaming, it releases
+     * every key held on the C64 and runs a local event loop (ignoring user input) until
+     * every stream control command and key release has settled or @p timeout elapses, so
+     * an unreachable device cannot hold up the exit.
      *
      * @param timeout Longest time to wait for the commands to settle.
      * @return true if every command settled (delivered or failed) in time.
