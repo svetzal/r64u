@@ -8,6 +8,9 @@
 #include <QHostAddress>
 #include <QObject>
 #include <QTcpSocket>
+#include <QTimer>
+
+#include <chrono>
 
 /**
  * @brief TCP client for controlling C64 Ultimate video/audio streams.
@@ -24,6 +27,10 @@
  * - 0x21: Start audio stream
  * - 0x30: Stop video stream
  * - 0x31: Stop audio stream
+ *
+ * When a network password is set, each connection first presents it and waits for
+ * the device's answer; commands sent earlier would make the device hang up, and
+ * closing with its answer unread could reset the connection and lose them.
  *
  * @par Example usage:
  * @code
@@ -49,6 +56,9 @@ public:
 
     /// Default audio stream port
     static constexpr quint16 DefaultAudioPort = 21001;
+
+    /// How long the device may take to answer the password. A rejection takes it about a second.
+    static constexpr std::chrono::milliseconds DefaultAuthenticationTimeout{3000};
 
     /**
      * @brief Constructs a stream control client.
@@ -78,6 +88,21 @@ public:
      * @param port Port the device listens on for stream control.
      */
     void setControlPort(quint16 port) { controlPort_ = port; }
+
+    /**
+     * @brief Sets the network password, used from the next connection on.
+     * @param password The password; when empty, commands are sent without authenticating.
+     */
+    void setPassword(const QString &password) override { password_ = password; }
+
+    /**
+     * @brief Overrides how long to wait for the answer to the password.
+     * @param timeout Longest wait (default: DefaultAuthenticationTimeout).
+     */
+    void setAuthenticationTimeout(std::chrono::milliseconds timeout)
+    {
+        authReplyTimer_->setInterval(timeout);
+    }
 
     /// @name Stream Control
     /// @{
@@ -139,6 +164,8 @@ private slots:
     void onSocketConnected();
     void onSocketDisconnected();
     void onSocketError(QAbstractSocket::SocketError error);
+    void onSocketReadyRead();
+    void onAuthenticationTimeout();
 
 private:
     /// Convenience alias for protocol command types.
@@ -154,13 +181,26 @@ private:
 
     void sendCommand(const PendingCommand &command);
     void connectAndSend();
+    void authenticate();
+    void sendPendingAndClose();
+
+    /// Gives up on this connection and everything queued for it, because of the password.
+    void failAuthentication(const QString &reason);
+
+    /// Fails every queued command, then reports once. Never reconnects for them.
+    void failPendingCommands(const QString &reason, ErrorSeverity severity, const QString &title,
+                             const QString &details);
     void emitIdleIfSettled();
 
     // Network
     QTcpSocket *socket_ = nullptr;
 
+    /// Active exactly while the password has been sent and its answer is awaited.
+    QTimer *authReplyTimer_ = nullptr;
+
     // Configuration
     QString host_;
+    QString password_;  ///< Never log this
     quint16 controlPort_ = ControlPort;
 
     // Command queue

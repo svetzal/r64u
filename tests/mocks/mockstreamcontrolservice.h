@@ -27,6 +27,8 @@ public:
     void setHost(const QString &host) override { host_ = host; }
     [[nodiscard]] QString host() const override { return host_; }
 
+    void setPassword(const QString &password) override { password_ = password; }
+
     void startAllStreams(const QString &targetHost, quint16 videoPort, quint16 audioPort) override
     {
         startAllStreamsCalled_++;
@@ -72,6 +74,7 @@ public:
     {
         return clearPendingCommandsCalled_;
     }
+    [[nodiscard]] QString mockPassword() const { return password_; }
     [[nodiscard]] QString mockLastTargetHost() const { return lastTargetHost_; }
     [[nodiscard]] quint16 mockLastVideoPort() const { return lastVideoPort_; }
     [[nodiscard]] quint16 mockLastAudioPort() const { return lastAudioPort_; }
@@ -79,6 +82,7 @@ public:
 
 private:
     QString host_;
+    QString password_;
     QString lastTargetHost_;
     quint16 lastVideoPort_ = 0;
     quint16 lastAudioPort_ = 0;

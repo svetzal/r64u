@@ -24,9 +24,50 @@
 #include <QTcpSocket>
 #include <QtTest>
 
+#include <chrono>
+
+using namespace std::chrono_literals;
+
 class TestStreamControlClient : public QObject
 {
     Q_OBJECT
+
+    using PasswordAnswer = FakeStreamControlPort::PasswordAnswer;
+
+    /// Points the client at the fake device, which has a network password.
+    void useDevice(const FakeStreamControlPort &device)
+    {
+        client_->setHost(QStringLiteral("127.0.0.1"));
+        client_->setControlPort(device.port());
+        client_->setPassword(QStringLiteral("secret"));
+    }
+
+    static QByteArray bothStopCommands()
+    {
+        return streamprotocol::buildStopCommand(streamprotocol::CommandType::StopVideo) +
+               streamprotocol::buildStopCommand(streamprotocol::CommandType::StopAudio);
+    }
+
+    /// Checks that two queued commands failed, once each, with a single report to the user.
+    void verifyOneReportFor(const QString &expectedText, const FakeStreamControlPort &device)
+    {
+        QSignalSpy idleSpy(client_, &IStreamControlService::idle);
+        QSignalSpy failedSpy(client_, &IStreamControlService::commandFailed);
+        QSignalSpy reports(client_, &IErrorEmitter::errorReported);
+
+        client_->startAllStreams(QStringLiteral("192.168.1.10"));
+
+        QTRY_COMPARE_WITH_TIMEOUT(reports.count(), 1, 3000);
+        QCOMPARE(failedSpy.count(), 2);
+        QCOMPARE(idleSpy.count(), 1);
+        QVERIFY(client_->isIdle());
+        QCOMPARE(device.connectionCount(), 1);
+        QCOMPARE(reports.first().at(1).value<ErrorSeverity>(), ErrorSeverity::Warning);
+        const QString details = reports.first().at(3).toString();
+        QVERIFY2(details.contains(expectedText), qPrintable(details));
+        QVERIFY(!details.contains(QStringLiteral("secret")));
+        QCOMPARE(failedSpy.first().at(1).toString(), details);
+    }
 
 private slots:
     void init() { client_ = new StreamControlService(this); }
@@ -265,6 +306,130 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(idleSpy.count() >= 1, 3000);
         QCOMPARE(failedSpy.count(), 2);
         QVERIFY(client_->isIdle());
+    }
+
+    void testRefusedConnection_reportsOnceForAllCommands()
+    {
+        quint16 closedPort = 0;
+        {
+            QTcpServer probe;
+            QVERIFY(probe.listen(QHostAddress::LocalHost, 0));
+            closedPort = probe.serverPort();
+        }
+        client_->setHost(QStringLiteral("127.0.0.1"));
+        client_->setControlPort(closedPort);
+        QSignalSpy idleSpy(client_, &IStreamControlService::idle);
+        QSignalSpy reports(client_, &IErrorEmitter::errorReported);
+
+        client_->startAllStreams(QStringLiteral("192.168.1.10"));
+
+        QTRY_VERIFY_WITH_TIMEOUT(idleSpy.count() >= 1, 3000);
+        QCOMPARE(reports.count(), 1);
+    }
+
+    // =========================================================
+    // Network password
+    // =========================================================
+
+    void testPassword_empty_sendsCommandsWithoutAuthenticating()
+    {
+        FakeStreamControlPort device;
+        useDevice(device);
+        client_->setPassword(QString());
+
+        client_->stopAllStreams();
+
+        QTRY_COMPARE_WITH_TIMEOUT(device.received(), bothStopCommands(), 3000);
+    }
+
+    void testPassword_commandsWaitForTheDeviceToAccept()
+    {
+        FakeStreamControlPort device;
+        useDevice(device);
+        QSignalSpy succeededSpy(client_, &IStreamControlService::commandSucceeded);
+        QSignalSpy idleSpy(client_, &IStreamControlService::idle);
+        const QByteArray authenticate =
+            streamprotocol::buildAuthenticateCommand(QStringLiteral("secret"));
+
+        client_->stopAllStreams();
+        QTRY_COMPARE_WITH_TIMEOUT(device.received(), authenticate, 3000);
+        QCOMPARE(succeededSpy.count(), 0);
+        QVERIFY(!client_->isIdle());
+
+        device.acceptPassword();
+
+        QTRY_COMPARE_WITH_TIMEOUT(device.received(), authenticate + bothStopCommands(), 3000);
+        QTRY_COMPARE_WITH_TIMEOUT(idleSpy.count(), 1, 3000);
+        QCOMPARE(succeededSpy.count(), 2);
+        QCOMPARE(device.connectionCount(), 1);
+    }
+
+    void testPassword_commandQueuedWhileAuthenticating_isSentOnTheSameConnection()
+    {
+        FakeStreamControlPort device;
+        useDevice(device);
+        const QByteArray authenticate =
+            streamprotocol::buildAuthenticateCommand(QStringLiteral("secret"));
+
+        client_->stopVideoStream();
+        QTRY_COMPARE_WITH_TIMEOUT(device.received(), authenticate, 3000);
+        client_->stopAudioStream();
+        device.acceptPassword();
+
+        QTRY_COMPARE_WITH_TIMEOUT(device.received(), authenticate + bothStopCommands(), 3000);
+        QCOMPARE(device.connectionCount(), 1);
+    }
+
+    void testPassword_rejected_failsCommandsWithOneReport()
+    {
+        FakeStreamControlPort device;
+        device.setPasswordAnswer(PasswordAnswer::Reject);
+        useDevice(device);
+
+        verifyOneReportFor(QStringLiteral("rejected the network password"), device);
+    }
+
+    void testPassword_connectionClosedBeforeAnswer_failsCommandsWithoutReconnecting()
+    {
+        FakeStreamControlPort device;
+        device.setPasswordAnswer(PasswordAnswer::Close);
+        useDevice(device);
+
+        verifyOneReportFor(QStringLiteral("closed the connection"), device);
+    }
+
+    void testPassword_neverAnswered_failsCommandsAtTimeout()
+    {
+        FakeStreamControlPort device;
+        useDevice(device);
+        client_->setAuthenticationTimeout(0ms);
+        QSignalSpy reports(client_, &IErrorEmitter::errorReported);
+        QSignalSpy failedSpy(client_, &IStreamControlService::commandFailed);
+        QSignalSpy idleSpy(client_, &IStreamControlService::idle);
+
+        client_->startAllStreams(QStringLiteral("192.168.1.10"));
+
+        QTRY_COMPARE_WITH_TIMEOUT(reports.count(), 1, 3000);
+        QVERIFY(reports.first().at(3).toString().contains(QStringLiteral("did not answer")));
+        QCOMPARE(failedSpy.count(), 2);
+        QCOMPARE(idleSpy.count(), 1);
+        QVERIFY(client_->isIdle());
+    }
+
+    void testPassword_commandsAfterARejection_authenticateAgain()
+    {
+        FakeStreamControlPort device;
+        device.setPasswordAnswer(PasswordAnswer::Reject);
+        useDevice(device);
+        QSignalSpy reports(client_, &IErrorEmitter::errorReported);
+        client_->stopAllStreams();
+        QTRY_COMPARE_WITH_TIMEOUT(reports.count(), 1, 3000);
+
+        device.setPasswordAnswer(PasswordAnswer::Accept);
+        client_->stopAllStreams();
+
+        QTRY_VERIFY_WITH_TIMEOUT(device.received().endsWith(bothStopCommands()), 3000);
+        QCOMPARE(reports.count(), 1);
     }
 
 private:

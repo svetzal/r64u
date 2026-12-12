@@ -7,12 +7,23 @@
 
 #include "utils/logging.h"
 
+#include <QSignalBlocker>
+
+#include <utility>
+
 StreamControlService::StreamControlService(QObject *parent)
-    : IStreamControlService(parent), socket_(new QTcpSocket(this))
+    : IStreamControlService(parent), socket_(new QTcpSocket(this)),
+      authReplyTimer_(new QTimer(this))
 {
+    authReplyTimer_->setSingleShot(true);
+    authReplyTimer_->setInterval(DefaultAuthenticationTimeout);
+
     connect(socket_, &QTcpSocket::connected, this, &StreamControlService::onSocketConnected);
     connect(socket_, &QTcpSocket::disconnected, this, &StreamControlService::onSocketDisconnected);
     connect(socket_, &QTcpSocket::errorOccurred, this, &StreamControlService::onSocketError);
+    connect(socket_, &QTcpSocket::readyRead, this, &StreamControlService::onSocketReadyRead);
+    connect(authReplyTimer_, &QTimer::timeout, this,
+            &StreamControlService::onAuthenticationTimeout);
 }
 
 StreamControlService::~StreamControlService()
@@ -98,7 +109,10 @@ bool StreamControlService::isIdle() const
 void StreamControlService::sendCommand(const PendingCommand &command)
 {
     if (host_.isEmpty()) {
-        emit commandFailed(command.description, "No host configured");
+        const QString reason = tr("No host configured");
+        emit commandFailed(command.description, reason);
+        emit errorReported(ErrorCategory::Connection, ErrorSeverity::Warning, tr("Streaming Error"),
+                           reason);
         return;
     }
 
@@ -138,7 +152,60 @@ void StreamControlService::onSocketConnected()
     LOG_VERBOSE() << "StreamControlService: Connected to" << host_;
     connecting_ = false;
 
-    // Send all pending commands
+    if (password_.isEmpty()) {
+        sendPendingAndClose();
+    } else {
+        authenticate();
+    }
+}
+
+void StreamControlService::authenticate()
+{
+    LOG_VERBOSE() << "StreamControlService: Presenting the network password";
+    authReplyTimer_->start();
+    socket_->write(streamprotocol::buildAuthenticateCommand(password_));
+}
+
+void StreamControlService::onSocketReadyRead()
+{
+    if (!authReplyTimer_->isActive()) {
+        return;  // Only the password is ever answered
+    }
+
+    char reply = 0;
+    if (!socket_->getChar(&reply)) {
+        return;
+    }
+    if (reply != streamprotocol::AuthenticationAccepted) {
+        failAuthentication(tr("The device rejected the network password, so it ignored the stream "
+                              "commands. Check the password in Preferences."));
+        return;
+    }
+
+    authReplyTimer_->stop();
+    sendPendingAndClose();
+}
+
+void StreamControlService::onAuthenticationTimeout()
+{
+    failAuthentication(tr("The device did not answer the network password in time."));
+}
+
+void StreamControlService::failAuthentication(const QString &reason)
+{
+    {
+        // Settle quietly: the commands have not been failed yet
+        const QSignalBlocker quiet(socket_);
+        socket_->abort();
+    }
+    failPendingCommands(reason, ErrorSeverity::Warning, tr("Streaming Error"), reason);
+}
+
+void StreamControlService::sendPendingAndClose()
+{
+    const QString writeError = tr("Failed to write command data");
+    bool writeFailed = false;
+
     while (!pendingCommands_.isEmpty()) {
         PendingCommand cmd = pendingCommands_.takeFirst();
 
@@ -154,16 +221,29 @@ void StreamControlService::onSocketConnected()
         } else {
             LOG_VERBOSE() << "StreamControlService: Failed to write command, wrote" << written
                           << "of" << cmd.data.size();
-            emit commandFailed(cmd.description, "Failed to write command data");
+            writeFailed = true;
+            emit commandFailed(cmd.description, writeError);
         }
     }
 
-    // Close connection after sending (protocol doesn't expect response)
+    // Close connection after sending (stream commands get no response)
     socket_->disconnectFromHost();
+
+    if (writeFailed) {
+        emit errorReported(ErrorCategory::Connection, ErrorSeverity::Warning, tr("Streaming Error"),
+                           writeError);
+    }
 }
 
 void StreamControlService::onSocketDisconnected()
 {
+    if (authReplyTimer_->isActive()) {
+        // Reconnecting for the pending commands would only be refused again
+        failAuthentication(
+            tr("The device closed the connection before answering the network password."));
+        return;
+    }
+
     // If there are more pending commands, reconnect
     if (!pendingCommands_.isEmpty()) {
         connectAndSend();
@@ -179,8 +259,28 @@ void StreamControlService::emitIdleIfSettled()
     }
 }
 
+void StreamControlService::failPendingCommands(const QString &reason, ErrorSeverity severity,
+                                               const QString &title, const QString &details)
+{
+    authReplyTimer_->stop();
+
+    // Commands queued by a receiver of commandFailed are new requests, not part of this failure
+    const QList<PendingCommand> failed = std::exchange(pendingCommands_, {});
+    for (const PendingCommand &cmd : failed) {
+        emit commandFailed(cmd.description, reason);
+    }
+    emitIdleIfSettled();
+
+    // Last, because the report may open a modal dialog
+    emit errorReported(ErrorCategory::Connection, severity, title, details);
+}
+
 void StreamControlService::onSocketError(QAbstractSocket::SocketError error)
 {
+    if (authReplyTimer_->isActive() && error == QAbstractSocket::RemoteHostClosedError) {
+        return;  // onSocketDisconnected() follows and knows what this means
+    }
+
     LOG_VERBOSE() << "StreamControlService: Socket error connecting to" << host_ << "port"
                   << controlPort_ << "- error code:" << error << socket_->errorString();
     connecting_ = false;
@@ -204,16 +304,6 @@ void StreamControlService::onSocketError(QAbstractSocket::SocketError error)
         break;
     }
 
-    emit errorReported(ErrorCategory::Connection, ErrorSeverity::Critical, tr("Connection Error"),
-                       errorMsg);
-
-    // Fail all pending commands
-    while (!pendingCommands_.isEmpty()) {
-        PendingCommand cmd = pendingCommands_.takeFirst();
-        emit commandFailed(cmd.description, errorMsg);
-        emit errorReported(ErrorCategory::FileOperation, ErrorSeverity::Warning, cmd.description,
-                           errorMsg);
-    }
-
-    emitIdleIfSettled();
+    failPendingCommands(errorMsg, ErrorSeverity::Critical, tr("Connection Error"),
+                        tr("Could not send stream commands to the device: %1").arg(errorMsg));
 }

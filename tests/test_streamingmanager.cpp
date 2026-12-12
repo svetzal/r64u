@@ -320,14 +320,72 @@ private slots:
         QVERIFY(msg.contains("startVideo"));
     }
 
-    void testStreamCommandFailed_emitsStatusMessage()
+    void testStreamCommandFailed_leavesReportingToStreamControl()
     {
         QSignalSpy statusSpy(manager_, &StreamingService::statusMessage);
+        QSignalSpy reports(manager_, &IErrorEmitter::errorReported);
         mockControl_->mockEmitCommandFailed("startAudio", "connection refused");
-        QCOMPARE(statusSpy.count(), 1);
-        QString msg = statusSpy.first().first().toString();
-        QVERIFY(msg.contains("startAudio"));
-        QVERIFY(msg.contains("connection refused"));
+        QCOMPARE(statusSpy.count(), 0);
+        QCOMPARE(reports.count(), 0);
+    }
+
+    void testStartCommandFailed_stopsLocallyWithoutSendingStopCommands()
+    {
+        QVERIFY(manager_->openStreams(QStringLiteral("192.168.1.10")));
+        QSignalSpy stopped(manager_, &StreamingService::streamingStopped);
+
+        mockControl_->mockEmitCommandFailed("start video stream", "rejected");
+        mockControl_->mockEmitCommandFailed("start audio stream", "rejected");
+
+        QVERIFY(!manager_->isStreaming());
+        QCOMPARE(stopped.count(), 1);
+        QCOMPARE(mockControl_->mockStopAllStreamsCallCount(), 0);
+        QCOMPARE(mockVideo_->mockCloseCallCount(), 1);
+        QCOMPARE(mockAudio_->mockCloseCallCount(), 1);
+        QCOMPARE(mockPlayback_->mockStopCallCount(), 1);
+    }
+
+    void testStart_givesStreamControlTheCurrentPassword()
+    {
+        conn_->setPassword(QStringLiteral("first"));
+        QVERIFY(manager_->openStreams(QStringLiteral("192.168.1.10")));
+        QCOMPARE(mockControl_->mockPassword(), QStringLiteral("first"));
+        manager_->stopStreaming();
+
+        conn_->setPassword(QString());
+        QVERIFY(manager_->openStreams(QStringLiteral("192.168.1.10")));
+        QCOMPARE(mockControl_->mockPassword(), QString());
+    }
+
+    void testStart_passwordRejected_userSeesOneMessage()
+    {
+        FakeStreamControlPort device;
+        device.setPasswordAnswer(FakeStreamControlPort::PasswordAnswer::Reject);
+        makeConnected();
+        conn_->setPassword(QStringLiteral("wrong"));
+        auto *control = new StreamControlService();
+        control->setHost(QStringLiteral("127.0.0.1"));
+        control->setControlPort(device.port());
+        auto *service = makeServiceOwning(control);
+        // Wired as the application does
+        ErrorHandler errorHandler(nullptr);
+        errorHandler.registerSource(service);
+        errorHandler.registerSource(control);
+        ViewPanel panel(conn_, &errorHandler);
+        service->setParent(&panel);
+        panel.setStreamingService(service);
+        QSignalSpy userMessages(&errorHandler, &ErrorHandler::statusMessage);
+        QSignalSpy idle(control, &IStreamControlService::idle);
+
+        QVERIFY(service->openStreams(QStringLiteral("192.168.1.10")));
+        QTRY_VERIFY_WITH_TIMEOUT(!userMessages.isEmpty(), 3000);
+
+        QVERIFY(!service->isStreaming());
+        QVERIFY(control->isIdle());
+        QCOMPARE(idle.count(), 1);
+        QCOMPARE(device.connectionCount(), 1);
+        QCOMPARE(userMessages.count(), 1);
+        QVERIFY(userMessages.first().first().toString().contains(QStringLiteral("password")));
     }
 
     // -----------------------------------------------------------------------
@@ -656,6 +714,43 @@ private slots:
             streamprotocol::buildStopCommand(streamprotocol::CommandType::StopVideo) +
             streamprotocol::buildStopCommand(streamprotocol::CommandType::StopAudio);
         QTRY_COMPARE_WITH_TIMEOUT(device.received(), expected, 3000);
+    }
+
+    void testStopStreamingBeforeExit_passwordAccepted_deliversStopCommands()
+    {
+        FakeStreamControlPort device;
+        device.setPasswordAnswer(FakeStreamControlPort::PasswordAnswer::Accept);
+        auto *control = new StreamControlService();
+        control->setHost(QStringLiteral("127.0.0.1"));
+        control->setControlPort(device.port());
+        control->setPassword(QStringLiteral("secret"));
+        auto *service = makeServiceOwning(control);
+        service->isStreaming_ = true;
+
+        QVERIFY(service->stopStreamingBeforeExit(2s));
+        delete service;
+
+        const QByteArray expected =
+            streamprotocol::buildAuthenticateCommand(QStringLiteral("secret")) +
+            streamprotocol::buildStopCommand(streamprotocol::CommandType::StopVideo) +
+            streamprotocol::buildStopCommand(streamprotocol::CommandType::StopAudio);
+        QTRY_COMPARE_WITH_TIMEOUT(device.received(), expected, 3000);
+    }
+
+    void testStopStreamingBeforeExit_passwordRejected_settles()
+    {
+        FakeStreamControlPort device;
+        device.setPasswordAnswer(FakeStreamControlPort::PasswordAnswer::Reject);
+        auto *control = new StreamControlService();
+        control->setHost(QStringLiteral("127.0.0.1"));
+        control->setControlPort(device.port());
+        control->setPassword(QStringLiteral("wrong"));
+        auto *service = makeServiceOwning(control);
+        service->isStreaming_ = true;
+
+        QVERIFY(service->stopStreamingBeforeExit(2s));
+        QCOMPARE(device.connectionCount(), 1);
+        delete service;
     }
 
     void testStopStreamingBeforeExit_whileStreaming_stopsAndNotifies()

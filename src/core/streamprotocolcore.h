@@ -12,10 +12,11 @@ namespace streamprotocol {
  * The device listens on TCP port 64 for these one-byte command codes.
  */
 enum class CommandType : quint8 {
-    StartVideo = 0x20,  ///< Start video stream
-    StartAudio = 0x21,  ///< Start audio stream
-    StopVideo = 0x30,   ///< Stop video stream
-    StopAudio = 0x31    ///< Stop audio stream
+    Authenticate = 0x1F,  ///< Present the network password
+    StartVideo = 0x20,    ///< Start video stream
+    StartAudio = 0x21,    ///< Start audio stream
+    StopVideo = 0x30,     ///< Stop video stream
+    StopAudio = 0x31      ///< Stop audio stream
 };
 
 // ---------------------------------------------------------------------------
@@ -54,9 +55,29 @@ enum class CommandType : quint8 {
 [[nodiscard]] QByteArray buildStopCommand(CommandType type);
 
 /**
+ * @brief Builds the command that presents the device's network password.
+ *
+ * A device with a network password closes the connection on any other command
+ * sent first. It answers this one with a single byte: AuthenticationAccepted, or
+ * 0 for a wrong password, after which it closes the connection.
+ *
+ * Wire format:
+ * @code
+ * [0x1F:1] [0xFF:1] [len_lo:1] [len_hi:1] [password bytes, no terminator]
+ * @endcode
+ *
+ * @param password The network password, sent UTF-8 encoded as the REST client does.
+ * @return Fully serialised command packet. It holds the password: never log it.
+ */
+[[nodiscard]] QByteArray buildAuthenticateCommand(const QString &password);
+
+/// The device's one-byte answer to a correct password.
+inline constexpr char AuthenticationAccepted = 1;
+
+/**
  * @brief Returns a human-readable name for a command type.
  * @param type The command type.
- * @return "StartVideo", "StartAudio", "StopVideo", "StopAudio", or "Unknown".
+ * @return "StartVideo", "StartAudio", "StopVideo", "StopAudio", "Authenticate", or "Unknown".
  */
 [[nodiscard]] QString commandTypeToString(CommandType type);
 

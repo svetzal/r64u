@@ -57,6 +57,7 @@ public:
     void setHost(const QString &host);
     [[nodiscard]] QString host() const { return host_; }
     void setPassword(const QString &password);
+    [[nodiscard]] QString password() const { return password_; }
     void setAutoReconnect(bool enabled);
     [[nodiscard]] bool autoReconnect() const { return autoReconnect_; }
 

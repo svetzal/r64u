@@ -58,6 +58,21 @@ QByteArray buildStopCommand(CommandType type)
     return command;
 }
 
+QByteArray buildAuthenticateCommand(const QString &password)
+{
+    const QByteArray passwordBytes = password.toUtf8();
+    const auto length = static_cast<quint16>(passwordBytes.size());
+
+    QByteArray command;
+    command.reserve(4 + passwordBytes.size());
+    command.append(static_cast<char>(CommandType::Authenticate));
+    command.append(static_cast<char>(0xFF));
+    command.append(static_cast<char>(length & 0xFF));
+    command.append(static_cast<char>((length >> 8) & 0xFF));
+    command.append(passwordBytes);
+    return command;
+}
+
 QString commandTypeToString(CommandType type)
 {
     switch (type) {
@@ -69,6 +84,8 @@ QString commandTypeToString(CommandType type)
         return "StopVideo";
     case CommandType::StopAudio:
         return "StopAudio";
+    case CommandType::Authenticate:
+        return "Authenticate";
     default:
         return "Unknown";
     }

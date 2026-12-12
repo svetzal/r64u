@@ -77,8 +77,9 @@ Control commands are sent via TCP to port 64 on the C64 Ultimate device. Command
 ### Connection Setup
 
 1. Open a TCP connection to the C64 Ultimate's IP address on port 64
-2. Send the appropriate command bytes
-3. Close the connection (no response is expected)
+2. If the device has a network password, send the authenticate command and wait for the answer (see below)
+3. Send the appropriate command bytes
+4. Close the connection (no response is expected)
 
 The device streams only through its wired Ethernet port, never over Wi-Fi. It does not report a refused start: a stream that cannot start looks the same as one that is about to, except that no UDP packets follow.
 
@@ -99,6 +100,19 @@ Commands have the following structure:
 |----|-------------|
 | 0 | VIC Video |
 | 1 | Audio (SID) |
+
+### Authenticate Command
+
+A device with a network password closes the connection when any other command arrives first. Without a password this command is not needed.
+
+| Offset | Size | Value/Description |
+|--------|------|-------------------|
+| 0 | 1 byte | `0x1F` |
+| 1 | 1 byte | `0xFF` |
+| 2 | 2 bytes | Password length (little-endian) |
+| 4 | varies | Password bytes, no terminator |
+
+The device answers with one byte: `1` when the password is correct, or `0` after a delay of about one second when it is wrong, after which it closes the connection. Read the answer before sending further commands: closing the connection with the answer unread can reset it and lose them. (Source: `software/network/socket_dma.cc` in the 1541ultimate firmware.)
 
 ### Start Stream Command
 
@@ -345,6 +359,7 @@ Packet rate: approximately 250 packets/second
 
 2. **Start Streaming**
    - Open TCP connection to C64 Ultimate port 64
+   - Authenticate if the device has a network password
    - Send start command for video stream (to your IP:21000)
    - Send start command for audio stream (to your IP:21001)
    - Close TCP connection
@@ -365,6 +380,7 @@ Packet rate: approximately 250 packets/second
 
 5. **Stopping**
    - Open TCP connection to C64 Ultimate port 64
+   - Authenticate if the device has a network password
    - Send stop commands for both streams
    - Close sockets
 

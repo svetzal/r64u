@@ -17,6 +17,30 @@ class TestStreamProtocolCore : public QObject
 
 private slots:
     // =========================================================
+    // buildAuthenticateCommand
+    // =========================================================
+
+    void buildAuthenticateCommand_frameIsCommandLengthAndPasswordWithoutTerminator()
+    {
+        QCOMPARE(streamprotocol::buildAuthenticateCommand(QStringLiteral("secret")),
+                 QByteArray::fromHex("1FFF0600") + QByteArrayLiteral("secret"));
+    }
+
+    void buildAuthenticateCommand_nonAscii_lengthCountsUtf8Bytes()
+    {
+        QCOMPARE(streamprotocol::buildAuthenticateCommand(QString::fromUtf8("p\xC3\xA9")),
+                 QByteArray::fromHex("1FFF030070C3A9"));
+    }
+
+    void buildAuthenticateCommand_longPassword_lengthIsLittleEndian()
+    {
+        const QByteArray command =
+            streamprotocol::buildAuthenticateCommand(QString(258, QLatin1Char('x')));
+        QCOMPARE(command.left(4), QByteArray::fromHex("1FFF0201"));
+        QCOMPARE(command.size(), 4 + 258);
+    }
+
+    // =========================================================
     // buildStartCommand — command byte
     // =========================================================
 

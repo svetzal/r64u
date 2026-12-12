@@ -31,6 +31,12 @@ public:
     [[nodiscard]] virtual QString host() const = 0;
 
     /**
+     * @brief Sets the device's network password, presented before any command.
+     * @param password The password; empty when the device has none.
+     */
+    virtual void setPassword(const QString &password) = 0;
+
+    /**
      * @brief Starts both video and audio streams to the specified target.
      * @param targetHost IP address to receive the streams.
      * @param videoPort UDP port for video.
@@ -66,6 +72,9 @@ signals:
 
     /**
      * @brief Emitted when a command fails.
+     *
+     * The implementation tells the user itself, through errorReported(), once for
+     * everything that failed for the same reason; receivers must not report it again.
      * @param command Description of the command that failed.
      * @param error Error description.
      */

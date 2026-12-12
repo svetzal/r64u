@@ -237,6 +237,9 @@ private:
     /// Sends the device stop commands and closes receivers and playback. Emits nothing.
     void releaseStreamingResources();
 
+    /// Closes receivers and playback without contacting the device. Emits nothing.
+    void releaseLocalResources();
+
     // Non-owned dependency
     DeviceConnectionManager *deviceConnection_ = nullptr;
 

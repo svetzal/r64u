@@ -211,6 +211,8 @@ bool StreamingService::openStreams(const QString &targetHost)
         return false;
     }
 
+    streamControl_->setPassword(deviceConnection_->password());
+
     // Send stream start commands to the device
     LOG_VERBOSE() << "StreamingService::openStreams: Sending stream commands to device"
                   << streamControl_->host() << "- target:" << targetHost
@@ -286,15 +288,18 @@ void StreamingService::onVideoWaitExpired()
 
 void StreamingService::releaseStreamingResources()
 {
+    streamControl_->stopAllStreams();
+    releaseLocalResources();
+}
+
+void StreamingService::releaseLocalResources()
+{
     videoWaitTimer_->stop();
 
     // Disable diagnostics collection
     if (diagnostics_) {
         diagnostics_->setEnabled(false);
     }
-
-    // Send stop commands
-    streamControl_->stopAllStreams();
 
     // Stop receivers and playback
     audioPlayback_->stop();
@@ -327,13 +332,14 @@ void StreamingService::onStreamCommandSucceeded(const QString &command)
     emit statusMessage(tr("Stream: %1").arg(command), 2000);
 }
 
-void StreamingService::onStreamCommandFailed(const QString &command, const QString &errorMsg)
+void StreamingService::onStreamCommandFailed(const QString &command, const QString & /*error*/)
 {
-    emit statusMessage(tr("Stream failed: %1 - %2").arg(command, errorMsg), 5000);
-
-    // If we're trying to start and it failed, clean up
+    // The stream control service reports the failure to the user. A start that
+    // never reached the device leaves nothing to stop there, and stop commands
+    // would fail, and be reported, for the same reason.
     if (isStreaming_ && command.contains("start")) {
-        stopStreaming();
+        releaseLocalResources();
+        emit streamingStopped();
     }
 }
 
