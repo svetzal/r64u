@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The stream status says "Waiting for video..." instead of showing this computer's own address, which looked like the wrong device
 - Streaming works with a device that has a network password: r64u presents the password before its stream commands, and says so if the device rejects it
 - A stream command that cannot be delivered is reported once instead of several times
+- The status bar no longer announces each stream command as it is sent, which hid more useful messages
 
 ## [0.12.0] - 2026-09-27
 

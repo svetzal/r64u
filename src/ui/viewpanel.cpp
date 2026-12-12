@@ -313,10 +313,6 @@ void ViewPanel::setStreamingService(StreamingService *manager)
             &ViewPanel::onNoVideoArrived);
     connect(streamingService_, &StreamingService::videoFormatDetected, this,
             &ViewPanel::onVideoFormatDetected);
-    connect(streamingService_, &StreamingService::statusMessage, this,
-            [this](const QString &msg, int /*timeout*/) {
-                errorHandler_->info(ErrorCategory::System, msg);
-            });
 
     // Connect video display keyboard events to keyboard service
     if (videoDisplayWidget_) {

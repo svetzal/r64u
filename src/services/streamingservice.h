@@ -211,16 +211,8 @@ signals:
      */
     void videoFormatDetected(int format);
 
-    /**
-     * @brief Emitted for status messages.
-     * @param message Status message text.
-     * @param timeout Display timeout in milliseconds (0 = permanent).
-     */
-    void statusMessage(const QString &message, int timeout = 0);
-
 private slots:
     void onVideoFormatDetected(int format);
-    void onStreamCommandSucceeded(const QString &command);
     void onStreamCommandFailed(const QString &command, const QString &error);
 
 private:

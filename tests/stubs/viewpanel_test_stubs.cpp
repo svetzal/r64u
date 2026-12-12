@@ -47,8 +47,6 @@ bool StreamingService::stopStreamingBeforeExit(std::chrono::milliseconds /*timeo
 
 void StreamingService::onVideoFormatDetected(int /*format*/) {}
 
-void StreamingService::onStreamCommandSucceeded(const QString & /*command*/) {}
-
 void StreamingService::onStreamCommandFailed(const QString & /*command*/, const QString & /*error*/)
 {
 }

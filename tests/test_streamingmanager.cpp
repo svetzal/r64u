@@ -311,21 +311,27 @@ private slots:
     // Stream command signal routing
     // -----------------------------------------------------------------------
 
-    void testStreamCommandSucceeded_emitsStatusMessage()
+    void testNoVideo_stopConfirmationsDoNotReplaceTheWarning()
     {
-        QSignalSpy statusSpy(manager_, &StreamingService::statusMessage);
-        mockControl_->mockEmitCommandSucceeded("startVideo");
-        QCOMPARE(statusSpy.count(), 1);
-        QString msg = statusSpy.first().first().toString();
-        QVERIFY(msg.contains("startVideo"));
+        ErrorHandler errorHandler(nullptr);
+        errorHandler.registerSource(manager_);
+        ViewPanel panel(conn_, &errorHandler);
+        panel.setStreamingService(manager_);
+        QSignalSpy warnings(&errorHandler, &ErrorHandler::statusMessage);
+        manager_->setVideoWaitTimeout(0ms);
+        QVERIFY(manager_->openStreams(QStringLiteral("192.168.1.10")));
+
+        fireDueTimers();
+        mockControl_->mockEmitCommandSucceeded(QStringLiteral("stop video stream"));
+
+        QCOMPARE(warnings.count(), 1);
+        QVERIFY(warnings.first().first().toString().contains(QStringLiteral("wired Ethernet")));
     }
 
     void testStreamCommandFailed_leavesReportingToStreamControl()
     {
-        QSignalSpy statusSpy(manager_, &StreamingService::statusMessage);
         QSignalSpy reports(manager_, &IErrorEmitter::errorReported);
         mockControl_->mockEmitCommandFailed("startAudio", "connection refused");
-        QCOMPARE(statusSpy.count(), 0);
         QCOMPARE(reports.count(), 0);
     }
 

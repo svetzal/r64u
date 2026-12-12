@@ -283,7 +283,6 @@ private slots:
     void testDestruction_ignoresSignalsFromServicesTornDownWithIt()
     {
         auto *errorHandler = makeErrorHandler();
-        QSignalSpy errorHandlerMessages(errorHandler, &ErrorHandler::statusMessage);
         auto *panel = new ViewPanel(connection_, errorHandler);
 
         // Children die in creation order after the panel's widgets, so this
@@ -291,14 +290,13 @@ private slots:
         // the streaming service (created next) is still alive.
         StreamingService *service = nullptr;
         new NotifyOnDestruction(
-            [&service]() { emit service->statusMessage(QStringLiteral("late"), 0); }, panel);
+            [&service]() { emit service->noVideoArrived(QStringLiteral("late")); }, panel);
         service = new StreamingService(nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
                                        nullptr, panel);
         panel->setStreamingService(service);
 
+        // Handling the late signal would use the panel's destroyed widgets
         delete panel;
-
-        QCOMPARE(errorHandlerMessages.count(), 0);
     }
 
     // =========================================================================

@@ -64,8 +64,6 @@ StreamingService::StreamingService(DeviceConnectionManager *connection,
             &IAudioPlaybackService::writeSamples);
 
     // Connect stream control signals
-    connect(streamControl_, &IStreamControlService::commandSucceeded, this,
-            &StreamingService::onStreamCommandSucceeded);
     connect(streamControl_, &IStreamControlService::commandFailed, this,
             &StreamingService::onStreamCommandFailed);
 }
@@ -325,11 +323,6 @@ void StreamingService::onVideoFormatDetected(int format)
     }
 
     emit videoFormatDetected(format);
-}
-
-void StreamingService::onStreamCommandSucceeded(const QString &command)
-{
-    emit statusMessage(tr("Stream: %1").arg(command), 2000);
 }
 
 void StreamingService::onStreamCommandFailed(const QString &command, const QString & /*error*/)
