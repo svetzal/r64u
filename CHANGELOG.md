@@ -7,8 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
+## [0.13.0] - 2026-12-12
 
+### Added
 - **Low latency** button on the View toolbar - choose between smooth playback, the default, which holds picture and sound back by about a quarter of a second so that short network pauses go unnoticed and the two stay in step, and low latency, which shows every frame as it arrives and keeps the sound close behind it, best for playing games; it can be switched while streaming and is remembered
 
 ### Fixed
@@ -368,7 +369,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - macOS code signing and notarization
 - Multi-platform builds (macOS, Linux, Windows)
 
-[Unreleased]: https://github.com/svetzal/r64u/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/svetzal/r64u/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/svetzal/r64u/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/svetzal/r64u/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/svetzal/r64u/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/svetzal/r64u/compare/v0.9.1...v0.10.0
