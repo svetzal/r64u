@@ -1445,6 +1445,7 @@ add_executable(test_streamingmanager
     ${CMAKE_SOURCE_DIR}/src/core/avicore.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/viewpanel.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/videodisplaywidget.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/videoframeplayout.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/c64screenwidget.cpp
     ${CMAKE_SOURCE_DIR}/src/core/c64screencore.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/streamingdiagnosticswidget.cpp
@@ -1559,6 +1560,44 @@ if(BUILD_COVERAGE)
     add_coverage_target(audioplayoutbuffer test_audioplayoutbuffer)
     add_dependencies(coverage coverage_audioplayoutbuffer)
 endif()
+
+# FramePlayout tests - timing of video frames, in simulated time
+add_executable(test_videoframeplayout
+    test_videoframeplayout.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/videoframeplayout.cpp
+)
+
+target_include_directories(test_videoframeplayout PRIVATE
+    ${CMAKE_SOURCE_DIR}/src
+)
+
+target_link_libraries(test_videoframeplayout PRIVATE
+    Qt6::Core
+    Qt6::Test
+)
+
+add_test(NAME VideoFramePlayoutTest COMMAND test_videoframeplayout)
+
+if(BUILD_COVERAGE)
+    add_coverage_target(videoframeplayout test_videoframeplayout)
+    add_dependencies(coverage coverage_videoframeplayout)
+endif()
+
+# PlaybackCore tests - delays of the playback modes
+add_executable(test_playbackcore
+    test_playbackcore.cpp
+)
+
+target_include_directories(test_playbackcore PRIVATE
+    ${CMAKE_SOURCE_DIR}/src
+)
+
+target_link_libraries(test_playbackcore PRIVATE
+    Qt6::Core
+    Qt6::Test
+)
+
+add_test(NAME PlaybackCoreTest COMMAND test_playbackcore)
 
 # VideoStreamCore tests - pure video packet parsing and format detection, no I/O dependencies
 add_executable(test_videostreamcore
@@ -3141,6 +3180,7 @@ add_executable(test_viewpanel
     ${CMAKE_SOURCE_DIR}/src/services/keyboardinputservice.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/viewpanel.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/videodisplaywidget.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/videoframeplayout.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/c64screenwidget.cpp
     ${CMAKE_SOURCE_DIR}/src/core/c64screencore.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/streamingdiagnosticswidget.cpp
@@ -3628,7 +3668,7 @@ if(BUILD_COVERAGE)
     add_dependencies(coverage coverage_pathnavigationwidget)
 endif()
 
-# VideoDisplayWidget tests - scaling mode, frame pacing, sizeHint
+# VideoDisplayWidget tests - scaling mode, playback mode, sizeHint
 add_executable(test_videodisplaywidget
     test_videodisplaywidget.cpp
     ${IERROREMITTER_SOURCES}
@@ -3636,6 +3676,7 @@ add_executable(test_videodisplaywidget
     ${CMAKE_SOURCE_DIR}/src/utils/logging.cpp
     ${CMAKE_SOURCE_DIR}/src/services/ivideostreamreceiverservice.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/videodisplaywidget.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/videoframeplayout.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/c64screenwidget.cpp
     ${CMAKE_SOURCE_DIR}/src/core/c64screencore.cpp
     # Headers for AUTOMOC (stubs provide bodies for these Q_OBJECT classes)
@@ -3860,6 +3901,7 @@ add_executable(test_preferencesdialog
     ${CMAKE_SOURCE_DIR}/src/services/ifiledownloaderservice.cpp
     ${CMAKE_SOURCE_DIR}/src/services/ivideostreamreceiverservice.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/videodisplaywidget.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/videoframeplayout.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/c64screenwidget.cpp
     ${CMAKE_SOURCE_DIR}/src/core/c64screencore.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/preferencesdialog.cpp
@@ -4012,6 +4054,7 @@ add_executable(test_mainwindow
     ${CMAKE_SOURCE_DIR}/src/ui/c64screenwidget.cpp
     ${CMAKE_SOURCE_DIR}/src/core/c64screencore.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/videodisplaywidget.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/videoframeplayout.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/filebrowserwidget.cpp
     ${CMAKE_SOURCE_DIR}/src/core/dropcore.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/localfilebrowserwidget.cpp

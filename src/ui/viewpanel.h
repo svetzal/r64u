@@ -1,6 +1,7 @@
 #ifndef VIEWPANEL_H
 #define VIEWPANEL_H
 
+#include "core/playbackcore.h"
 #include "ui/ipanel.h"
 
 #include <QButtonGroup>
@@ -71,6 +72,7 @@ public:
     void loadSettings();
     void saveSettings();
     [[nodiscard]] int scalingMode() const;
+    [[nodiscard]] playbackcore::Mode playbackMode() const { return playbackMode_; }
 
     /**
      * @brief Hides (or restores) the panel's own chrome so the video can fill a screen.
@@ -104,6 +106,7 @@ private slots:
     void onStreamingStopped();
     void onStreamUnavailable(const QString &explanation);
     void onScalingModeChanged(int id);
+    void onLowLatencyToggled(bool checked);
     void onCaptureScreenshot();
     void onStartRecording();
     void onStopRecording();
@@ -124,6 +127,9 @@ private:
     void setupConnections();
     void disconnectFromServices();
     void updateActions();
+
+    /// Delays picture and sound alike, as @p mode says.
+    void applyPlaybackMode(playbackcore::Mode mode);
     void updatePlaceholder();
     void setStreamStatusText(const QString &text);
     void refreshStreamStatusLabel();
@@ -152,10 +158,12 @@ private:
     QRadioButton *smoothRadio_ = nullptr;
     QRadioButton *integerRadio_ = nullptr;
     QAction *statsAction_ = nullptr;
+    QAction *lowLatencyAction_ = nullptr;
     QAction *statusSeparator_ = nullptr;
     StreamingDiagnosticsWidget *diagnosticsWidget_ = nullptr;
 
     // Display state
+    playbackcore::Mode playbackMode_ = playbackcore::Mode::Smooth;
     QString streamStatusText_;
     bool keyboardFocused_ = false;
     StreamState streamState_ = StreamState::Idle;

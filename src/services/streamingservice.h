@@ -3,6 +3,8 @@
 
 #include "ierroremitter.h"
 
+#include "core/playbackcore.h"
+
 #include <QString>
 
 #include <chrono>
@@ -141,6 +143,14 @@ public:
      * @param timeout Wait applied from the next start on (default: DefaultVideoWaitTimeout).
      */
     void setVideoWaitTimeout(std::chrono::milliseconds timeout);
+
+    /**
+     * @brief Sets how much delay the sound may have in return for hiding network pauses.
+     *
+     * The display shows the video, so whoever sets this must set the same mode there.
+     * @param mode Takes effect at once, also while streaming, and lasts until changed.
+     */
+    void setPlaybackMode(playbackcore::Mode mode);
 
     /**
      * @brief Returns the audio playback service.

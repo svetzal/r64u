@@ -22,8 +22,9 @@
  * converts them from the rate of the C64 to that of the audio output.
  *
  * The audio output pulls what it needs from that buffer, on the thread of this
- * object. Between pulls it lives off its own buffer of SinkBufferMs, so that this
- * thread may be busy for about 50 ms without interrupting the sound.
+ * object. Between pulls it lives off what is queued in its own buffer. How much that
+ * is depends on the playback mode: in the smooth mode this thread may be busy for about
+ * 50 ms without interrupting the sound, in the low latency mode for about 20 ms.
  *
  * @par Example usage:
  * @code
@@ -44,9 +45,6 @@ public:
     /// The standard rate closest to that of C64 audio.
     static constexpr int DefaultSampleRate = 48000;
 
-    /// Requested size of the audio output's own buffer. It is only a request.
-    static constexpr int SinkBufferMs = 80;
-
     explicit AudioPlaybackService(QObject *parent = nullptr);
     /// Stops playback without emitting playbackStateChanged.
     ~AudioPlaybackService() override;
@@ -55,6 +53,7 @@ public:
     void stop() override;
     [[nodiscard]] bool isPlaying() const override { return isPlaying_; }
     void setSourceRate(double hz) override;
+    void setPlaybackMode(playbackcore::Mode mode) override;
 
     void setVolume(qreal volume);
     [[nodiscard]] qreal volume() const;
@@ -88,11 +87,14 @@ private slots:
 private:
     /// Creates and starts the audio sink. Returns why it failed, or an empty string.
     [[nodiscard]] QString openSink();
+    /// Called as the audio sink asks for sound. Returns how many bytes it should take.
+    [[nodiscard]] qint64 sinkDemand();
     /// Stops and releases the audio sink. Emits nothing.
     void releaseSink();
 
     audiostream::PlayoutBuffer playout_;
     quint64 sinkUnderruns_ = 0;
+    playbackcore::Timing timing_ = playbackcore::timing(playbackcore::Mode::Smooth);
 
     std::unique_ptr<QIODevice> playoutDevice_;  ///< Reads from playout_; outlives the sink
     std::unique_ptr<QAudioSink> audioSink_;

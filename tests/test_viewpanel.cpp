@@ -12,6 +12,7 @@
  * - scalingMode() switch dispatch
  * - stopStreamingIfActive() stops only when active, no-op otherwise
  * - loadSettings() / saveSettings() round-trip
+ * - the playback mode: default, persistence, effect on the display, accessibility
  * - the stats HUD overlays the video instead of pushing it down
  * - view/statsExpanded persists the HUD's expanded state
  * - setChromeHidden() hides the toolbar; the placeholder screen names the state
@@ -32,10 +33,12 @@
 #include "ui/videodisplaywidget.h"
 #include "ui/viewpanel.h"
 
+#include <QAccessible>
 #include <QAction>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QToolBar>
+#include <QToolButton>
 #include <QtTest>
 
 #include <functional>
@@ -180,6 +183,111 @@ private slots:
 
         QSettings settings;
         QCOMPARE(settings.value("view/scalingMode").toInt(), 0);
+    }
+
+    // =========================================================================
+    // Playback mode — low latency or smooth
+    // =========================================================================
+
+    static QToolButton *lowLatencyButton(const ViewPanel &panel)
+    {
+        for (auto *button : panel.findChildren<QToolButton *>()) {
+            if (button->accessibleName() == QStringLiteral("Low latency playback")) {
+                return button;
+            }
+        }
+        return nullptr;
+    }
+
+    /// Tells whether a frame that arrives now is also shown now.
+    static bool showsFramesAtOnce(const ViewPanel &panel)
+    {
+        auto *video = panel.findChild<VideoDisplayWidget *>();
+        video->clear();
+        video->displayFrame(QByteArray(1, 'x'), 1, VideoStreamReceiverService::VideoFormat::PAL);
+        return !video->currentFrame().isNull();
+    }
+
+    void testPlaybackMode_isSmoothByDefault()
+    {
+        ViewPanel panel(connection_, makeErrorHandler());
+        panel.loadSettings();
+
+        auto *button = lowLatencyButton(panel);
+        QVERIFY(button != nullptr);
+        QVERIFY(!button->isChecked());
+        QVERIFY(!button->toolTip().isEmpty());
+        QCOMPARE(panel.playbackMode(), playbackcore::Mode::Smooth);
+        QVERIFY(!showsFramesAtOnce(panel));
+    }
+
+    void testPlaybackMode_choiceTakesEffectAndIsRememberedAtOnce()
+    {
+        {
+            ViewPanel panel(connection_, makeErrorHandler());
+            panel.loadSettings();
+            auto *lowLatency = lowLatencyButton(panel);
+            QVERIFY(lowLatency != nullptr);
+
+            lowLatency->click();
+
+            QVERIFY(showsFramesAtOnce(panel));
+        }
+        ViewPanel panel(connection_, makeErrorHandler());
+        panel.loadSettings();
+        QVERIFY(lowLatencyButton(panel)->isChecked());
+        QVERIFY(showsFramesAtOnce(panel));
+    }
+
+    void testPlaybackMode_saveSettingsRoundTrip()
+    {
+        QSettings settings;
+        settings.setValue("view/playbackMode", 0);
+        ViewPanel panel(connection_, makeErrorHandler());
+        panel.loadSettings();
+        settings.remove("view/playbackMode");
+
+        panel.saveSettings();
+
+        QCOMPARE(settings.value("view/playbackMode").toInt(), 0);
+        QVERIFY(settings.contains("view/playbackMode"));
+    }
+
+    void testPlaybackMode_canBeChosenWithTheKeyboard()
+    {
+        ViewPanel panel(connection_, makeErrorHandler());
+        auto *lowLatency = lowLatencyButton(panel);
+        QVERIFY(lowLatency != nullptr);
+        QVERIFY(lowLatency->focusPolicy() & Qt::TabFocus);
+
+        QTest::keyClick(lowLatency, Qt::Key_Space);
+
+        QCOMPARE(panel.playbackMode(), playbackcore::Mode::LowLatency);
+    }
+
+    void testPlaybackMode_canBeChosenWithAScreenReader()
+    {
+        ViewPanel panel(connection_, makeErrorHandler());
+        auto *accessible = QAccessible::queryAccessibleInterface(lowLatencyButton(panel));
+        QVERIFY(accessible != nullptr);
+        QVERIFY(accessible->actionInterface() != nullptr);
+
+        // Assistive technology changes the state of a checkable button without a click
+        accessible->actionInterface()->doAction(QAccessibleActionInterface::toggleAction());
+
+        QCOMPARE(panel.playbackMode(), playbackcore::Mode::LowLatency);
+        QCOMPARE(QSettings().value("view/playbackMode").toInt(),
+                 static_cast<int>(playbackcore::Mode::LowLatency));
+    }
+
+    void testPlaybackMode_staysOnTheToolbarOfTheNarrowestWindow()
+    {
+        ViewPanel panel(connection_, makeErrorHandler());
+        panel.resize(780, 560);  // what an 800 pixel wide window leaves
+        panel.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&panel));
+
+        QVERIFY(lowLatencyButton(panel)->isVisible());
     }
 
     // =========================================================================

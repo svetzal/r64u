@@ -72,17 +72,19 @@ private slots:
         QVERIFY(button != nullptr);
     }
 
-    void testUpdate_showsAudioReserveAndUnderruns()
+    void testUpdate_showsReserveAndInterruptions()
     {
         StreamingDiagnosticsWidget widget;
         widget.setDisplayMode(StreamingDiagnosticsWidget::DisplayMode::Detailed);
         DiagnosticsSnapshot snapshot;
-        snapshot.audioPlayout = {140, 3, 0};
+        snapshot.audioPlayout = {140, 200, 3, 1};
+        snapshot.videoPlayout = {14, 2};
 
         widget.updateDiagnostics(snapshot);
 
-        QCOMPARE(widget.findChild<QLabel *>("audioBufferLabel")->text(), QString("140 / 150 ms"));
+        QCOMPARE(widget.findChild<QLabel *>("audioBufferLabel")->text(), QString("140 / 200 ms"));
         QCOMPARE(widget.findChild<QLabel *>("audioUnderrunsLabel")->text(), QString("3"));
+        QCOMPARE(widget.findChild<QLabel *>("videoStuttersLabel")->text(), QString("2"));
     }
 
     void testClear_doesNotCrash()

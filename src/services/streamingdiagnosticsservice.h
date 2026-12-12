@@ -2,11 +2,13 @@
 #define STREAMINGDIAGNOSTICSSERVICE_H
 
 #include "core/audioplayoutbuffer.h"
+#include "core/videoframeplayout.h"
 #include "utils/rollingstats.h"
 
 #include <QElapsedTimer>
 #include <QObject>
 
+#include <deque>
 #include <functional>
 
 class VideoStreamReceiverService;
@@ -18,10 +20,10 @@ class QTimer;
  */
 enum class QualityLevel {
     Unknown,    ///< Not enough data to determine quality
-    Excellent,  ///< < 0.1% loss, < 5ms jitter, > 99.9% completion
-    Good,       ///< < 1% loss, < 10ms jitter, > 99% completion
-    Fair,       ///< < 5% loss, < 20ms jitter, > 95% completion
-    Poor        ///< >= 5% loss, >= 20ms jitter, < 95% completion
+    Excellent,  ///< < 0.1% loss, > 99.9% completion, no recent interruptions
+    Good,       ///< < 1% loss, > 99% completion, at most 1 recent interruption
+    Fair,       ///< < 5% loss, > 95% completion, at most 5 recent interruptions
+    Poor        ///< Anything worse
 };
 
 /**
@@ -44,9 +46,7 @@ struct DiagnosticsSnapshot
     quint64 videoOutOfOrderPackets = 0;
 
     // Video playback metrics
-    int videoFrameBufferLevel = 0;      ///< Frames waiting in display buffer
-    double videoDisplayJitterMs = 0.0;  ///< stddev of inter-display times
-    quint64 videoDisplayUnderruns = 0;  ///< Frames missed due to empty buffer
+    videostream::FramePlayout::Stats videoPlayout;  ///< Waiting frames and stutters
 
     // Audio network metrics
     quint64 audioPacketsReceived = 0;
@@ -83,16 +83,6 @@ struct AudioDiagnosticsCallback
 };
 
 /**
- * @brief Callback interface for video display timing data.
- */
-struct VideoDisplayDiagnosticsCallback
-{
-    std::function<void(qint64 displayTimeUs)> onFrameDisplayed;
-    std::function<void()> onDisplayUnderrun;
-    std::function<void(int bufferLevel)> onBufferLevelChanged;
-};
-
-/**
  * @brief Real-time streaming quality diagnostics service.
  *
  * This service collects metrics from video and audio stream receivers,
@@ -118,6 +108,9 @@ class StreamingDiagnosticsService : public QObject
 public:
     /// Default update interval in milliseconds
     static constexpr int DefaultUpdateIntervalMs = 500;
+
+    /// Number of updates over which interruptions count as recent (30 s at the default interval)
+    static constexpr size_t RatedUpdates = 60;
 
     /// Rolling window size for statistics
     static constexpr size_t StatisticsWindowSize = 100;
@@ -196,10 +189,22 @@ public:
     void setAudioPlayoutSource(std::function<audiostream::PlayoutBuffer::Stats()> source);
 
     /**
-     * @brief Returns the video display diagnostics callback.
-     * @return Callback structure for display timing functions.
+     * @brief Sets where snapshots get the state of the video display from.
+     * @param source Called for each snapshot; empty for none. Remove it before anything
+     *        that it uses is destroyed.
      */
-    [[nodiscard]] VideoDisplayDiagnosticsCallback videoDisplayCallback();
+    void setVideoPlayoutSource(std::function<videostream::FramePlayout::Stats()> source);
+
+    /**
+     * @brief Rates a stream by what the user sees and hears of it.
+     *
+     * Uneven arrivals do not count: playback either hides them or is interrupted.
+     * @param lossPercent Packets lost, of the worst of video and audio.
+     * @param completionPercent Video frames that arrived complete.
+     * @param interruptions Recent interruptions of the sound and freezes of the picture.
+     */
+    [[nodiscard]] static QualityLevel rateQuality(double lossPercent, double completionPercent,
+                                                  quint64 interruptions);
 
     /**
      * @brief Returns a string representation of a quality level.
@@ -228,7 +233,7 @@ private slots:
     void onAudioStatsUpdated(quint64 packetsReceived, quint64 packetsLost);
 
 private:
-    [[nodiscard]] QualityLevel calculateQualityLevel() const;
+    [[nodiscard]] quint64 recentInterruptions(const DiagnosticsSnapshot &snapshot) const;
 
     // Callback handlers (called from receiver threads)
     void handleVideoPacket(qint64 arrivalTimeUs);
@@ -237,11 +242,6 @@ private:
     void handleVideoOutOfOrder();
     void handleAudioPacket(qint64 arrivalTimeUs);
     void handleAudioDiscontinuity(int gap);
-
-    // Playback callback handlers
-    void handleVideoFrameDisplayed(qint64 displayTimeUs);
-    void handleVideoDisplayUnderrun();
-    void handleVideoBufferLevelChanged(int bufferLevel);
 
     bool enabled_ = false;
     QTimer *updateTimer_ = nullptr;
@@ -274,11 +274,10 @@ private:
 
     std::function<audiostream::PlayoutBuffer::Stats()> audioPlayoutSource_;
 
-    // Video display statistics
-    int videoFrameBufferLevel_ = 0;
-    quint64 videoDisplayUnderruns_ = 0;
-    qint64 lastVideoDisplayTimeUs_ = 0;
-    RollingStats videoDisplayIntervalStats_{StatisticsWindowSize};
+    std::function<videostream::FramePlayout::Stats()> videoPlayoutSource_;
+
+    /// Total number of interruptions at each of the latest updates
+    std::deque<quint64> interruptionHistory_;
 };
 
 #endif  // STREAMINGDIAGNOSTICSSERVICE_H

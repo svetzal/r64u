@@ -106,6 +106,86 @@ private slots:
         QCOMPARE(poorColor.green(), 0);
     }
 
+    // ========== Quality rating ==========
+
+    void testQuality_unevenArrivalsThatNobodyNotices_isExcellent()
+    {
+        StreamingDiagnosticsService diagnostics;
+        diagnostics.setEnabled(true);
+        const auto video = diagnostics.videoCallback();
+        const auto audio = diagnostics.audioCallback();
+
+        // 120 ms pauses followed by bursts, as on Wi-Fi
+        for (int i = 1; i < 100; ++i) {
+            const qint64 arrivalUs = (i / 10 * 120000) + i;
+            video.onPacketReceived(arrivalUs);
+            audio.onPacketReceived(arrivalUs);
+        }
+        QVERIFY(QMetaObject::invokeMethod(&diagnostics, "onVideoStatsUpdated",
+                                          Q_ARG(quint64, 10000), Q_ARG(quint64, 150),
+                                          Q_ARG(quint64, 0)));
+
+        const DiagnosticsSnapshot snapshot = diagnostics.currentSnapshot();
+        QVERIFY(snapshot.videoPacketJitterMs > 20.0);  // still there as a number
+        QCOMPARE(snapshot.overallQuality, QualityLevel::Excellent);
+    }
+
+    void testRateQuality_data()
+    {
+        QTest::addColumn<double>("lossPercent");
+        QTest::addColumn<double>("completionPercent");
+        QTest::addColumn<int>("interruptions");
+        QTest::addColumn<QualityLevel>("expected");
+        QTest::newRow("perfect") << 0.0 << 100.0 << 0 << QualityLevel::Excellent;
+        QTest::newRow("one interruption") << 0.0 << 100.0 << 1 << QualityLevel::Good;
+        QTest::newRow("a few interruptions") << 0.0 << 100.0 << 5 << QualityLevel::Fair;
+        QTest::newRow("many interruptions") << 0.0 << 100.0 << 6 << QualityLevel::Poor;
+        QTest::newRow("some loss") << 0.5 << 100.0 << 0 << QualityLevel::Good;
+        QTest::newRow("more loss") << 2.0 << 100.0 << 0 << QualityLevel::Fair;
+        QTest::newRow("much loss") << 5.0 << 100.0 << 0 << QualityLevel::Poor;
+        QTest::newRow("broken frames") << 0.0 << 96.0 << 0 << QualityLevel::Fair;
+        QTest::newRow("the worst decides") << 0.5 << 99.95 << 4 << QualityLevel::Fair;
+    }
+
+    void testRateQuality()
+    {
+        QFETCH(double, lossPercent);
+        QFETCH(double, completionPercent);
+        QFETCH(int, interruptions);
+        QFETCH(QualityLevel, expected);
+
+        QCOMPARE(StreamingDiagnosticsService::rateQuality(lossPercent, completionPercent,
+                                                          static_cast<quint64>(interruptions)),
+                 expected);
+    }
+
+    void testQuality_interruptionsCountUntilTheyAreHistory()
+    {
+        StreamingDiagnosticsService diagnostics;
+        audiostream::PlayoutBuffer::Stats audio;
+        videostream::FramePlayout::Stats video;
+        diagnostics.setAudioPlayoutSource([&audio]() { return audio; });
+        diagnostics.setVideoPlayoutSource([&video]() { return video; });
+        diagnostics.setEnabled(true);
+        QVERIFY(QMetaObject::invokeMethod(&diagnostics, "onAudioStatsUpdated",
+                                          Q_ARG(quint64, 10000), Q_ARG(quint64, 0)));
+        const auto tick = [&diagnostics]() {
+            QVERIFY(QMetaObject::invokeMethod(&diagnostics, "onUpdateTimer"));
+        };
+        tick();
+        QCOMPARE(diagnostics.currentSnapshot().overallQuality, QualityLevel::Excellent);
+
+        audio.underruns = 2;
+        audio.trims = 2;
+        video.stutters = 2;
+        QCOMPARE(diagnostics.currentSnapshot().overallQuality, QualityLevel::Poor);
+
+        for (int i = 0; i < StreamingDiagnosticsService::RatedUpdates; ++i) {
+            tick();
+        }
+        QCOMPARE(diagnostics.currentSnapshot().overallQuality, QualityLevel::Excellent);
+    }
+
     // ========== Callbacks ==========
 
     void testVideoCallback()
@@ -138,13 +218,17 @@ private slots:
     {
         StreamingDiagnosticsService diagnostics;
         diagnostics.setAudioPlayoutSource(
-            []() { return audiostream::PlayoutBuffer::Stats{140, 3, 1}; });
+            []() { return audiostream::PlayoutBuffer::Stats{140, 200, 3, 1}; });
+        diagnostics.setVideoPlayoutSource([]() { return videostream::FramePlayout::Stats{14, 2}; });
 
         const DiagnosticsSnapshot snapshot = diagnostics.currentSnapshot();
 
         QCOMPARE(snapshot.audioPlayout.reserveMs, 140);
+        QCOMPARE(snapshot.audioPlayout.targetMs, 200);
         QCOMPARE(snapshot.audioPlayout.underruns, quint64(3));
         QCOMPARE(snapshot.audioPlayout.trims, quint64(1));
+        QCOMPARE(snapshot.videoPlayout.waitingFrames, 14);
+        QCOMPARE(snapshot.videoPlayout.stutters, quint64(2));
     }
 
     void testVideoPacketCallback()

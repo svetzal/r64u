@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Low latency** button on the View toolbar - choose between smooth playback, the default, which holds picture and sound back by about a quarter of a second so that short network pauses go unnoticed and the two stay in step, and low latency, which shows every frame as it arrives and keeps the sound close behind it, best for playing games; it can be switched while streaming and is remembered
+
 ### Fixed
 - **Streams that never start** - when the device cannot start a stream, r64u says why on the View screen and in the status bar instead of leaving the screen black: turn off the device's Wi-Fi when it cannot find this computer from its wired port, connect an Ethernet cable when it has no wired link, or otherwise the device's own explanation ([#6](https://github.com/svetzal/r64u/issues/6))
 - When the device starts the stream but no video arrives within five seconds, r64u stops waiting and points to a firewall or the network between the two
@@ -14,10 +18,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Streaming now works with a device that has a network password; in 0.12.0 the device silently ignored the stream commands
 - A stream that cannot be started is reported once instead of several times
 - The status bar no longer announces each stream command as it is sent, which hid more useful messages
-- **Crackling stream audio** - sound plays without interruptions when packets arrive unevenly, as they do over Wi-Fi on a Mac, where they pause for up to an eighth of a second about twice a second; r64u keeps about 150 ms of sound in reserve, steers its playback speed imperceptibly to hold that reserve, and fades out and in if it ever runs out, so sound follows the action a little later than before
+- **Crackling stream audio** - sound plays without interruptions when packets arrive unevenly, as they do over Wi-Fi on a Mac, where they pause for up to an eighth of a second about twice a second; r64u keeps about 200 ms of sound in reserve, steers its playback speed imperceptibly to hold that reserve, and fades out and in if it ever runs out, so sound follows the action a little later than before
 - Lost audio packets are replaced by a short fade instead of shifting all later sound
 - Recordings declare the exact sample rate of the C64, so sound no longer drifts away from the picture in long ones
 - The streaming statistics show the audio in reserve in milliseconds, how often the sound was interrupted and how often playback skipped ahead; "Write Jitter" and "Dropped", which never showed anything but zero, are gone
+- The picture no longer stutters with the same pauses: frames are shown at the steady rate of the C64 instead of as they come out of the network
+- The quality rating in the streaming statistics says what you see and hear: it counts lost packets, interrupted sound and a frozen picture, and no longer calls a perfectly playing stream poor because its packets arrive unevenly
 
 ### Changed
 - Streams are started and stopped through the device's REST API instead of TCP port 64, so r64u no longer needs that port; the device needs firmware whose REST API has the `/v1/streams` commands

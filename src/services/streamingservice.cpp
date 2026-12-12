@@ -268,6 +268,11 @@ void StreamingService::setVideoWaitTimeout(std::chrono::milliseconds timeout)
     videoWaitTimer_->setInterval(timeout);
 }
 
+void StreamingService::setPlaybackMode(playbackcore::Mode mode)
+{
+    audioPlayback_->setPlaybackMode(mode);
+}
+
 void StreamingService::onStreamsAccepted()
 {
     // Counted from here because the device may take seconds to answer, and a

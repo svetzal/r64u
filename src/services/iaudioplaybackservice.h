@@ -3,6 +3,8 @@
 
 #include "ierroremitter.h"
 
+#include "core/playbackcore.h"
+
 #include <QByteArray>
 
 /**
@@ -38,6 +40,12 @@ public:
      * @param hz The rate, which depends on the video standard. It outlasts stop().
      */
     virtual void setSourceRate(double hz) = 0;
+
+    /**
+     * @brief Sets how much sound to hold back to cover pauses in the network.
+     * @param mode Takes effect at once, also while playing. It outlasts stop().
+     */
+    virtual void setPlaybackMode(playbackcore::Mode mode) = 0;
 
 public slots:
     /**

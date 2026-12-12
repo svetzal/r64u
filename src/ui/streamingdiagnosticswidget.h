@@ -106,7 +106,7 @@ private:
 
     // Video playback metrics labels
     QLabel *videoDisplayBufferLabel_ = nullptr;
-    QLabel *videoDisplayJitterLabel_ = nullptr;
+    QLabel *videoStuttersLabel_ = nullptr;
 
     // Audio network metrics labels
     QLabel *audioPacketsLabel_ = nullptr;

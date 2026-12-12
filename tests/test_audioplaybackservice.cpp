@@ -15,6 +15,8 @@
 #include <QSignalSpy>
 #include <QtTest>
 
+using playbackcore::Mode;
+
 class TestAudioPlaybackService : public QObject
 {
     Q_OBJECT
@@ -190,6 +192,36 @@ private slots:
         QCOMPARE(service_->stats().underruns, quint64(0));
     }
 
+    void testPlaybackMode_smoothUnlessSetOtherwise()
+    {
+        if (!hasAudioDevice()) {
+            QSKIP("No audio output device available");
+        }
+        service_->start();
+        QCOMPARE(service_->stats().targetMs, playbackcore::timing(Mode::Smooth).reserveMs);
+
+        service_->stop();
+        service_->setPlaybackMode(Mode::LowLatency);
+        service_->start();
+
+        QCOMPARE(service_->stats().targetMs, playbackcore::timing(Mode::LowLatency).reserveMs);
+    }
+
+    void testPlaybackMode_changesWithoutRestartingTheOutput()
+    {
+        if (!hasAudioDevice()) {
+            QSKIP("No audio output device available");
+        }
+        service_->start();
+        QSignalSpy stateSpy(service_, &AudioPlaybackService::playbackStateChanged);
+        service_->writeSamples(silenceMs(300), 14400);
+
+        service_->setPlaybackMode(Mode::LowLatency);
+
+        QTRY_COMPARE(service_->stats().targetMs, playbackcore::timing(Mode::LowLatency).reserveMs);
+        QCOMPARE(stateSpy.count(), 0);
+    }
+
     void testOutput_pullsFromTheReserve()
     {
         if (!hasAudioDevice()) {
@@ -197,9 +229,9 @@ private slots:
         }
         service_->start();
 
-        service_->writeSamples(silenceMs(300), 14400);
+        service_->writeSamples(silenceMs(250), 12000);
 
-        QTRY_VERIFY(service_->stats().reserveMs < 300);
+        QTRY_VERIFY(service_->stats().reserveMs < 190);
     }
 
     void testRestart_forgetsTheReserve()

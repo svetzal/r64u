@@ -413,7 +413,7 @@ UDP does not guarantee delivery. Recommended strategies:
 2. **For Audio:**
    - Track sequence numbers
    - If packets are missing, insert silence or repeat previous samples
-   - Use a jitter buffer to smooth out network timing variations. 10-50ms is enough on a wired network. A Mac on Wi-Fi leaves the channel about every 524ms, and packets then pause for up to 124ms and arrive in a burst, so r64u keeps 150ms
+   - Use a jitter buffer to smooth out network timing variations. 10-50ms is enough on a wired network. A Mac on Wi-Fi leaves the channel about every 524ms, and packets then pause for up to 124ms and arrive in a burst, so r64u keeps 200ms, or 40ms in its low latency mode
    - Compensate for the difference between the sample rate of the C64 and that of the audio output, or the buffer slowly drains or fills
 
 ### Performance Considerations

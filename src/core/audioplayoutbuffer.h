@@ -7,6 +7,7 @@
 #define AUDIOPLAYOUTBUFFER_H
 
 #include "audiostreamcore.h"
+#include "playbackcore.h"
 
 #include <QByteArray>
 
@@ -34,18 +35,13 @@ namespace audiostream {
 class PlayoutBuffer
 {
 public:
-    /// The reserve, which must exceed the longest pause in arrivals (123 ms measured).
-    static constexpr int TargetMs = 150;
-
-    /// A reserve above this is only delay, and is cut back to the target.
-    static constexpr int MaxReserveMs = 400;
-
     /// Largest change of speed used to steer the reserve.
     static constexpr double MaxSpeedCorrection = 0.005;
 
     struct Stats
     {
         int reserveMs = 0;      ///< Audio waiting to be played
+        int targetMs = 0;       ///< What the reserve is steered to
         quint64 underruns = 0;  ///< Times that playback ran out of audio
         quint64 trims = 0;      ///< Times that an excessive reserve was cut back
     };
@@ -56,7 +52,18 @@ public:
     /// Sets what read() delivers: 16-bit samples at @p hz, with one or two channels.
     void setSinkFormat(int hz, int channels);
 
-    /// Drops all audio and counts from zero again. Keeps the rates.
+    /**
+     * @brief Sets how much audio to hold back. Takes effect while playing, without a click.
+     *
+     * To grow the reserve, playback fades out until enough audio has arrived. To shrink
+     * it, playback skips ahead. Neither counts as an underrun or a trim.
+     *
+     * @param targetMs The reserve, which must exceed the pauses in arrivals to hide them.
+     * @param maxMs A reserve above this is only delay, and is cut back to the target.
+     */
+    void setReserve(int targetMs, int maxMs);
+
+    /// Drops all audio and counts from zero again. Keeps the rates and the reserve settings.
     void reset();
 
     /// Adds interleaved 16-bit little-endian stereo samples.
@@ -79,12 +86,14 @@ private:
     [[nodiscard]] double nextStep(qint64 framesToRead);
     [[nodiscard]] Frame nextFrame(double step);
     [[nodiscard]] Frame interpolate() const;
-    void beginUnderrun();
-    void trimToTarget();
+    void fadeOutAndRefill();
+    void skipToTarget();
 
     double sourceRate_ = PalSampleRate;
     int sinkRate_ = 48000;
     int sinkChannels_ = 2;
+    int targetMs_ = playbackcore::timing(playbackcore::Mode::Smooth).reserveMs;
+    int maxReserveMs_ = playbackcore::timing(playbackcore::Mode::Smooth).maxReserveMs;
 
     /// Frames waiting to be played. Playback is between the second and the third.
     std::deque<Frame> frames_;

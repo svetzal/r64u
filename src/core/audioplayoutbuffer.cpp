@@ -28,7 +28,7 @@ constexpr qsizetype CrossfadeFrames = 480;
 constexpr double SmoothingSeconds = 4.0;
 
 /// Time in which the speed correction would remove a deviation from the target.
-constexpr double CorrectionSeconds = 30.0;
+constexpr double CorrectionSeconds = 20.0;
 
 qint16 toSample(float value)
 {
@@ -50,6 +50,24 @@ void PlayoutBuffer::setSinkFormat(int hz, int channels)
 {
     sinkRate_ = hz;
     sinkChannels_ = channels;
+}
+
+void PlayoutBuffer::setReserve(int targetMs, int maxMs)
+{
+    const bool shrinks = targetMs < targetMs_;
+    const bool grows = targetMs > targetMs_;
+    targetMs_ = targetMs;
+    maxReserveMs_ = maxMs;
+    if (!playing_) {
+        return;
+    }
+
+    const auto reserve = static_cast<qsizetype>(frames_.size());
+    if (shrinks && reserve > sourceFrames(targetMs_)) {
+        skipToTarget();
+    } else if (grows && reserve < sourceFrames(targetMs_)) {
+        fadeOutAndRefill();
+    }
 }
 
 void PlayoutBuffer::reset()
@@ -75,8 +93,9 @@ void PlayoutBuffer::write(const QByteArray &samples)
     }
 
     // read() normally keeps the bound. Twice the bound means that nothing reads.
-    if (static_cast<qsizetype>(frames_.size()) > 2 * sourceFrames(MaxReserveMs)) {
-        trimToTarget();
+    if (static_cast<qsizetype>(frames_.size()) > 2 * sourceFrames(maxReserveMs_)) {
+        skipToTarget();
+        ++trims_;
     }
 }
 
@@ -85,7 +104,10 @@ qint64 PlayoutBuffer::read(char *data, qint64 maxBytes)
     const qint64 bytesPerFrame = sinkChannels_ * static_cast<qint64>(sizeof(qint16));
     const qint64 frameCount = maxBytes / bytesPerFrame;
 
-    if (!playing_ && static_cast<qsizetype>(frames_.size()) >= sourceFrames(TargetMs)) {
+    const auto excess = static_cast<qsizetype>(frames_.size()) - sourceFrames(targetMs_);
+    if (!playing_ && excess >= 0) {
+        // A burst may have overfilled the reserve. Nobody hears it cut back now.
+        frames_.erase(frames_.begin(), frames_.begin() + excess);
         playing_ = true;
         gain_ = 0.0F;
         smoothedReserve_ = static_cast<double>(frames_.size());
@@ -101,8 +123,9 @@ qint64 PlayoutBuffer::read(char *data, qint64 maxBytes)
     }
 
     // After the read, because a stalled reader catches up with one large read
-    if (static_cast<qsizetype>(frames_.size()) > sourceFrames(MaxReserveMs)) {
-        trimToTarget();
+    if (static_cast<qsizetype>(frames_.size()) > sourceFrames(maxReserveMs_)) {
+        skipToTarget();
+        ++trims_;
     }
     return frameCount * bytesPerFrame;
 }
@@ -110,7 +133,7 @@ qint64 PlayoutBuffer::read(char *data, qint64 maxBytes)
 PlayoutBuffer::Stats PlayoutBuffer::stats() const
 {
     const double reserveMs = 1000.0 * static_cast<double>(frames_.size()) / sourceRate_;
-    return {static_cast<int>(std::lround(reserveMs)), underruns_, trims_};
+    return {static_cast<int>(std::lround(reserveMs)), targetMs_, underruns_, trims_};
 }
 
 qsizetype PlayoutBuffer::sourceFrames(int milliseconds) const
@@ -130,7 +153,7 @@ double PlayoutBuffer::nextStep(qint64 framesToRead)
     smoothedReserve_ += weight * (static_cast<double>(frames_.size()) - smoothedReserve_);
 
     const double excessSeconds =
-        (smoothedReserve_ - static_cast<double>(sourceFrames(TargetMs))) / sourceRate_;
+        (smoothedReserve_ - static_cast<double>(sourceFrames(targetMs_))) / sourceRate_;
     const double correction =
         std::clamp(excessSeconds / CorrectionSeconds, -MaxSpeedCorrection, MaxSpeedCorrection);
     return nominal * (1.0 + correction);
@@ -139,7 +162,8 @@ double PlayoutBuffer::nextStep(qint64 framesToRead)
 PlayoutBuffer::Frame PlayoutBuffer::nextFrame(double step)
 {
     if (playing_ && static_cast<qsizetype>(frames_.size()) < InterpolationFrames) {
-        beginUnderrun();
+        ++underruns_;
+        fadeOutAndRefill();
     }
 
     Frame out{};
@@ -176,17 +200,16 @@ PlayoutBuffer::Frame PlayoutBuffer::interpolate() const
     return out;
 }
 
-void PlayoutBuffer::beginUnderrun()
+void PlayoutBuffer::fadeOutAndRefill()
 {
     playing_ = false;
-    ++underruns_;
     fadeOutFrom_ = lastOutput_;
     fadeOutFramesLeft_ = FadeFrames;
 }
 
-void PlayoutBuffer::trimToTarget()
+void PlayoutBuffer::skipToTarget()
 {
-    const auto target = sourceFrames(TargetMs);
+    const auto target = sourceFrames(targetMs_);
     const auto excess = static_cast<qsizetype>(frames_.size()) - target;
 
     // Blend what would have played next into what will play instead
@@ -199,7 +222,6 @@ void PlayoutBuffer::trimToTarget()
     }
     frames_.erase(frames_.begin(), frames_.begin() + excess);
     smoothedReserve_ = static_cast<double>(target);
-    ++trims_;
 }
 
 }  // namespace audiostream

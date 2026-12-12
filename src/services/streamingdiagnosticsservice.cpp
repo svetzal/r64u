@@ -14,6 +14,22 @@
 #include <QMutexLocker>
 #include <QTimer>
 
+#include <algorithm>
+
+namespace {
+
+/// Below this number of packets a stream has no rating.
+constexpr quint64 MinRatedPackets = 100;
+
+/// Counts every interruption of the sound and every freeze of the picture.
+quint64 totalInterruptions(const DiagnosticsSnapshot &snapshot)
+{
+    return snapshot.audioPlayout.underruns + snapshot.audioPlayout.trims +
+           snapshot.videoPlayout.stutters;
+}
+
+}  // namespace
+
 StreamingDiagnosticsService::StreamingDiagnosticsService(QObject *parent)
     : QObject(parent), updateTimer_(new QTimer(this))
 {
@@ -104,9 +120,9 @@ DiagnosticsSnapshot StreamingDiagnosticsService::currentSnapshot() const
     snapshot.videoFrameAssemblyTimeMs = videoFrameAssemblyStats_.mean() / 1000.0;
 
     // Video playback metrics
-    snapshot.videoFrameBufferLevel = videoFrameBufferLevel_;
-    snapshot.videoDisplayJitterMs = videoDisplayIntervalStats_.stddev() / 1000.0;
-    snapshot.videoDisplayUnderruns = videoDisplayUnderruns_;
+    if (videoPlayoutSource_) {
+        snapshot.videoPlayout = videoPlayoutSource_();
+    }
 
     // Audio metrics
     snapshot.audioPacketsReceived = audioPacketsReceived_;
@@ -126,8 +142,12 @@ DiagnosticsSnapshot StreamingDiagnosticsService::currentSnapshot() const
         snapshot.audioPlayout = audioPlayoutSource_();
     }
 
-    // Overall quality
-    snapshot.overallQuality = calculateQualityLevel();
+    // Overall quality, once there is enough to tell
+    if (videoPacketsReceived_ >= MinRatedPackets || audioPacketsReceived_ >= MinRatedPackets) {
+        snapshot.overallQuality =
+            rateQuality(std::max(snapshot.videoPacketLossPercent, snapshot.audioPacketLossPercent),
+                        snapshot.videoFrameCompletionPercent, recentInterruptions(snapshot));
+    }
 
     return snapshot;
 }
@@ -145,17 +165,12 @@ void StreamingDiagnosticsService::reset()
     currentFrameNumber_ = 0;
     currentFrameStartUs_ = 0;
 
-    // Video display stats
-    videoFrameBufferLevel_ = 0;
-    videoDisplayUnderruns_ = 0;
-    lastVideoDisplayTimeUs_ = 0;
-    videoDisplayIntervalStats_.clear();
-
     audioPacketsReceived_ = 0;
     audioPacketsLost_ = 0;
     audioSampleDiscontinuities_ = 0;
     lastAudioPacketTimeUs_ = 0;
     audioPacketIntervalStats_.clear();
+    interruptionHistory_.clear();
 
     uptimeTimer_.restart();
 }
@@ -230,7 +245,11 @@ void StreamingDiagnosticsService::onUpdateTimer()
         return;
     }
 
-    DiagnosticsSnapshot snapshot = currentSnapshot();
+    const DiagnosticsSnapshot snapshot = currentSnapshot();
+    interruptionHistory_.push_back(totalInterruptions(snapshot));
+    if (interruptionHistory_.size() > RatedUpdates) {
+        interruptionHistory_.pop_front();
+    }
     emit diagnosticsUpdated(snapshot);
 }
 
@@ -256,53 +275,25 @@ void StreamingDiagnosticsService::onAudioStatsUpdated(quint64 packetsReceived, q
     audioPacketsLost_ = packetsLost;
 }
 
-QualityLevel StreamingDiagnosticsService::calculateQualityLevel() const
+quint64 StreamingDiagnosticsService::recentInterruptions(const DiagnosticsSnapshot &snapshot) const
 {
-    // Need some data to calculate quality
-    if (videoPacketsReceived_ < 100 && audioPacketsReceived_ < 100) {
-        return QualityLevel::Unknown;
-    }
+    const quint64 before = interruptionHistory_.empty() ? 0 : interruptionHistory_.front();
+    const quint64 now = totalInterruptions(snapshot);
+    return now > before ? now - before : 0;
+}
 
-    double packetLoss = 0.0;
-    double jitterMs = 0.0;
-    double frameCompletion = 100.0;
-
-    // Use worse of video/audio metrics
-    if (videoPacketsReceived_ > 0) {
-        double videoLoss = 100.0 * static_cast<double>(videoPacketsLost_) /
-                           static_cast<double>(videoPacketsReceived_ + videoPacketsLost_);
-        packetLoss = std::max(packetLoss, videoLoss);
-        jitterMs = std::max(jitterMs, videoPacketIntervalStats_.stddev() / 1000.0);
-
-        if (videoFramesCompleted_ + videoFramesIncomplete_ > 0) {
-            frameCompletion = 100.0 * static_cast<double>(videoFramesCompleted_) /
-                              static_cast<double>(videoFramesCompleted_ + videoFramesIncomplete_);
-        }
-    }
-
-    if (audioPacketsReceived_ > 0) {
-        double audioLoss = 100.0 * static_cast<double>(audioPacketsLost_) /
-                           static_cast<double>(audioPacketsReceived_ + audioPacketsLost_);
-        packetLoss = std::max(packetLoss, audioLoss);
-        jitterMs = std::max(jitterMs, audioPacketIntervalStats_.stddev() / 1000.0);
-    }
-
-    // Quality thresholds
-    // Excellent: < 0.1% loss, < 5ms jitter, > 99.9% completion
-    if (packetLoss < 0.1 && jitterMs < 5.0 && frameCompletion > 99.9) {
+QualityLevel StreamingDiagnosticsService::rateQuality(double lossPercent, double completionPercent,
+                                                      quint64 interruptions)
+{
+    if (lossPercent < 0.1 && completionPercent > 99.9 && interruptions == 0) {
         return QualityLevel::Excellent;
     }
-
-    // Good: < 1% loss, < 10ms jitter, > 99% completion
-    if (packetLoss < 1.0 && jitterMs < 10.0 && frameCompletion > 99.0) {
+    if (lossPercent < 1.0 && completionPercent > 99.0 && interruptions <= 1) {
         return QualityLevel::Good;
     }
-
-    // Fair: < 5% loss, < 20ms jitter, > 95% completion
-    if (packetLoss < 5.0 && jitterMs < 20.0 && frameCompletion > 95.0) {
+    if (lossPercent < 5.0 && completionPercent > 95.0 && interruptions <= 5) {
         return QualityLevel::Fair;
     }
-
     return QualityLevel::Poor;
 }
 
@@ -384,46 +375,8 @@ void StreamingDiagnosticsService::setAudioPlayoutSource(
     audioPlayoutSource_ = std::move(source);
 }
 
-VideoDisplayDiagnosticsCallback StreamingDiagnosticsService::videoDisplayCallback()
+void StreamingDiagnosticsService::setVideoPlayoutSource(
+    std::function<videostream::FramePlayout::Stats()> source)
 {
-    VideoDisplayDiagnosticsCallback callback;
-
-    callback.onFrameDisplayed = [this](qint64 displayTimeUs) {
-        handleVideoFrameDisplayed(displayTimeUs);
-    };
-
-    callback.onDisplayUnderrun = [this]() { handleVideoDisplayUnderrun(); };
-
-    callback.onBufferLevelChanged = [this](int bufferLevel) {
-        handleVideoBufferLevelChanged(bufferLevel);
-    };
-
-    return callback;
-}
-
-void StreamingDiagnosticsService::handleVideoFrameDisplayed(qint64 displayTimeUs)
-{
-    if (!enabled_) {
-        return;
-    }
-
-    if (lastVideoDisplayTimeUs_ > 0) {
-        qint64 interval = displayTimeUs - lastVideoDisplayTimeUs_;
-        videoDisplayIntervalStats_.addSample(static_cast<double>(interval));
-    }
-    lastVideoDisplayTimeUs_ = displayTimeUs;
-}
-
-void StreamingDiagnosticsService::handleVideoDisplayUnderrun()
-{
-    if (enabled_) {
-        videoDisplayUnderruns_++;
-    }
-}
-
-void StreamingDiagnosticsService::handleVideoBufferLevelChanged(int bufferLevel)
-{
-    if (enabled_) {
-        videoFrameBufferLevel_ = bufferLevel;
-    }
+    videoPlayoutSource_ = std::move(source);
 }

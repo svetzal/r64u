@@ -17,9 +17,9 @@
 
 namespace {
 
-QString audioBufferText(int reserveMs)
+QString audioBufferText(const audiostream::PlayoutBuffer::Stats &stats)
 {
-    return QStringLiteral("%1 / %2 ms").arg(reserveMs).arg(audiostream::PlayoutBuffer::TargetMs);
+    return QStringLiteral("%1 / %2 ms").arg(stats.reserveMs).arg(stats.targetMs);
 }
 
 }  // namespace
@@ -140,10 +140,12 @@ void StreamingDiagnosticsWidget::setupUi()
     videoDisplayBufferLabel_->setStyleSheet("font-family: monospace;");
     metricsLayout->addWidget(videoDisplayBufferLabel_, 7, 1);
 
-    metricsLayout->addWidget(new QLabel(tr("Disp Jitter:")), 8, 0);
-    videoDisplayJitterLabel_ = new QLabel("0.0 ms");
-    videoDisplayJitterLabel_->setStyleSheet("font-family: monospace;");
-    metricsLayout->addWidget(videoDisplayJitterLabel_, 8, 1);
+    metricsLayout->addWidget(new QLabel(tr("Stutters:")), 8, 0);
+    videoStuttersLabel_ = new QLabel("0");
+    videoStuttersLabel_->setObjectName("videoStuttersLabel");
+    videoStuttersLabel_->setToolTip(tr("Times that the picture froze for a moment"));
+    videoStuttersLabel_->setStyleSheet("font-family: monospace;");
+    metricsLayout->addWidget(videoStuttersLabel_, 8, 1);
 
     // Audio metrics
     metricsLayout->addWidget(new QLabel(tr("Packets:")), 1, 2);
@@ -157,7 +159,7 @@ void StreamingDiagnosticsWidget::setupUi()
     metricsLayout->addWidget(audioLossLabel_, 2, 3);
 
     metricsLayout->addWidget(new QLabel(tr("Buffer:")), 3, 2);
-    audioBufferLabel_ = new QLabel(audioBufferText(0));
+    audioBufferLabel_ = new QLabel(audioBufferText({}));
     audioBufferLabel_->setObjectName("audioBufferLabel");
     audioBufferLabel_->setStyleSheet("font-family: monospace;");
     metricsLayout->addWidget(audioBufferLabel_, 3, 3);
@@ -235,11 +237,11 @@ void StreamingDiagnosticsWidget::clear()
     videoJitterLabel_->setText("0.0 ms");
     videoAssemblyLabel_->setText("0.0 ms");
     videoDisplayBufferLabel_->setText("0");
-    videoDisplayJitterLabel_->setText("0.0 ms");
+    videoStuttersLabel_->setText("0");
 
     audioPacketsLabel_->setText("0");
     audioLossLabel_->setText("0.00%");
-    audioBufferLabel_->setText(audioBufferText(0));
+    audioBufferLabel_->setText(audioBufferText({}));
     audioUnderrunsLabel_->setText("0");
     audioJitterLabel_->setText("0.0 ms");
     audioSkipsLabel_->setText("0");
@@ -290,14 +292,13 @@ void StreamingDiagnosticsWidget::updateDetailedDisplay(const DiagnosticsSnapshot
         QString("%1 ms").arg(snapshot.videoFrameAssemblyTimeMs, 0, 'f', 1));
 
     // Video playback metrics
-    videoDisplayBufferLabel_->setText(QString::number(snapshot.videoFrameBufferLevel));
-    videoDisplayJitterLabel_->setText(
-        QString("%1 ms").arg(snapshot.videoDisplayJitterMs, 0, 'f', 1));
+    videoDisplayBufferLabel_->setText(QString::number(snapshot.videoPlayout.waitingFrames));
+    videoStuttersLabel_->setText(QString::number(snapshot.videoPlayout.stutters));
 
     // Audio network metrics
     audioPacketsLabel_->setText(QString::number(snapshot.audioPacketsReceived));
     audioLossLabel_->setText(QString("%1%").arg(snapshot.audioPacketLossPercent, 0, 'f', 2));
-    audioBufferLabel_->setText(audioBufferText(snapshot.audioPlayout.reserveMs));
+    audioBufferLabel_->setText(audioBufferText(snapshot.audioPlayout));
     audioUnderrunsLabel_->setText(QString::number(snapshot.audioPlayout.underruns));
     audioJitterLabel_->setText(QString("%1 ms").arg(snapshot.audioPacketJitterMs, 0, 'f', 1));
 

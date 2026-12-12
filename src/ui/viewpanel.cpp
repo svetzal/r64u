@@ -58,6 +58,7 @@ void ViewPanel::disconnectFromServices()
         disconnect(streamingService_, nullptr, this, nullptr);
         if (streamingService_->diagnostics()) {
             disconnect(streamingService_->diagnostics(), nullptr, this, nullptr);
+            streamingService_->diagnostics()->setVideoPlayoutSource({});
         }
     }
     if (recordingService_) {
@@ -112,6 +113,21 @@ void ViewPanel::setupUi()
     statsAction_->setCheckable(true);
     statsAction_->setEnabled(false);
     connect(statsAction_, &QAction::toggled, this, &ViewPanel::onStatsToggled);
+
+    // An action rather than a widget, and this far to the left, so that a narrow
+    // window still shows it: a widget that does not fit cannot be reached at all.
+    lowLatencyAction_ = toolBar_->addAction(pixelicons::icon(Icon::LowLatency), tr("Low latency"));
+    lowLatencyAction_->setToolTip(
+        tr("On: picture and sound play as soon as they arrive. Best for playing games,\n"
+           "but on a busy Wi-Fi network the picture may stutter and the sound may crackle.\n"
+           "Off: both play smoothly, about a quarter of a second later."));
+    lowLatencyAction_->setCheckable(true);
+    QWidget *lowLatencyButton = toolBar_->widgetForAction(lowLatencyAction_);
+    lowLatencyButton->setAccessibleName(tr("Low latency playback"));
+    lowLatencyButton->setFocusPolicy(
+        Qt::TabFocus);  // not on a click, which keeps keys going to the C64
+    // toggled(), because assistive technology changes the state without triggered()
+    connect(lowLatencyAction_, &QAction::toggled, this, &ViewPanel::onLowLatencyToggled);
 
     statusSeparator_ = toolBar_->addSeparator();
 
@@ -305,6 +321,8 @@ void ViewPanel::setStreamingService(StreamingService *manager)
                 videoDisplayWidget_, &VideoDisplayWidget::displayFrame);
     }
 
+    applyPlaybackMode(playbackMode_);
+
     connect(streamingService_, &StreamingService::streamingStarted, this,
             &ViewPanel::onStreamingStarted);
     connect(streamingService_, &StreamingService::streamingStopped, this,
@@ -328,6 +346,8 @@ void ViewPanel::setStreamingService(StreamingService *manager)
     if (streamingService_->diagnostics() && diagnosticsWidget_) {
         connect(streamingService_->diagnostics(), &StreamingDiagnosticsService::diagnosticsUpdated,
                 this, &ViewPanel::onDiagnosticsUpdated);
+        streamingService_->diagnostics()->setVideoPlayoutSource(
+            [this]() { return videoDisplayWidget_->playoutStats(); });
     }
 }
 
@@ -420,12 +440,16 @@ void ViewPanel::loadSettings()
         integerRadio_->setChecked(true);
         break;
     }
+
+    applyPlaybackMode(playbackcore::modeFromInt(
+        settings.value("view/playbackMode", static_cast<int>(playbackcore::Mode::Smooth)).toInt()));
 }
 
 void ViewPanel::saveSettings()
 {
     QSettings settings;
     settings.setValue("view/scalingMode", static_cast<int>(videoDisplayWidget_->scalingMode()));
+    settings.setValue("view/playbackMode", static_cast<int>(playbackMode_));
     if (diagnosticsWidget_) {
         settings.setValue("view/statsExpanded",
                           diagnosticsWidget_->displayMode() ==
@@ -548,6 +572,25 @@ void ViewPanel::onScalingModeChanged(int id)
     // Save immediately so preference is persisted
     QSettings settings;
     settings.setValue("view/scalingMode", id);
+}
+
+void ViewPanel::onLowLatencyToggled(bool checked)
+{
+    applyPlaybackMode(checked ? playbackcore::Mode::LowLatency : playbackcore::Mode::Smooth);
+
+    // Save immediately so preference is persisted
+    QSettings settings;
+    settings.setValue("view/playbackMode", static_cast<int>(playbackMode_));
+}
+
+void ViewPanel::applyPlaybackMode(playbackcore::Mode mode)
+{
+    playbackMode_ = mode;
+    lowLatencyAction_->setChecked(mode == playbackcore::Mode::LowLatency);
+    videoDisplayWidget_->setPlaybackMode(mode);
+    if (streamingService_) {
+        streamingService_->setPlaybackMode(mode);
+    }
 }
 
 void ViewPanel::onCaptureScreenshot()

@@ -28,11 +28,13 @@
 #include "ui/videodisplaywidget.h"
 #include "ui/viewpanel.h"
 
+#include <QAction>
 #include <QElapsedTimer>
 #include <QHostAddress>
 #include <QLabel>
 #include <QNetworkAddressEntry>
 #include <QNetworkInterface>
+#include <QSettings>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -659,6 +661,33 @@ private slots:
         fireDueTimers();
 
         QCOMPARE(notifications, 0);
+    }
+
+    // -----------------------------------------------------------------------
+    // Playback mode → same choice for sound and picture
+    // -----------------------------------------------------------------------
+
+    void testPlaybackMode_choiceOnTheToolbarReachesTheSound()
+    {
+        QCoreApplication::setOrganizationName(QStringLiteral("r64utest"));
+        QCoreApplication::setApplicationName(QStringLiteral("test_streamingmanager"));
+        makeConnected();
+        ErrorHandler errorHandler(nullptr);
+        ViewPanel panel(conn_, &errorHandler);
+        panel.setStreamingService(manager_);
+        QCOMPARE(mockPlayback_->mockPlaybackMode(), std::optional(playbackcore::Mode::Smooth));
+        QVERIFY(manager_->openStreams(QStringLiteral("192.168.1.10")));
+
+        for (auto *action : panel.findChildren<QAction *>()) {
+            if (action->text() == QStringLiteral("Low latency")) {
+                action->trigger();
+            }
+        }
+
+        QCOMPARE(mockPlayback_->mockPlaybackMode(), std::optional(playbackcore::Mode::LowLatency));
+        QVERIFY(manager_->isStreaming());
+        QCOMPARE(mockPlayback_->mockStopCallCount(), 0);
+        QSettings().remove("view/playbackMode");
     }
 
     void testNoVideo_viewPanelKeepsExplanationUntilNextStartOrConnectionChange()

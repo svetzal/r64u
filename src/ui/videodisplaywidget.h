@@ -1,11 +1,12 @@
 #ifndef VIDEODISPLAYWIDGET_H
 #define VIDEODISPLAYWIDGET_H
 
+#include "core/playbackcore.h"
+#include "core/videoframeplayout.h"
 #include "services/videostreamreceiverservice.h"
 
 #include <QElapsedTimer>
 #include <QImage>
-#include <QQueue>
 #include <QRgb>
 #include <QStringList>
 #include <QTimer>
@@ -23,6 +24,9 @@ class QPainter;
  *
  * The widget supports both PAL (384x272) and NTSC (384x240) formats and
  * can switch between them dynamically based on detected video format.
+ *
+ * Depending on the playback mode, frames appear as they arrive or at the steady
+ * rate of the C64 a moment later, in step with the sound.
  *
  * @par Example usage:
  * @code
@@ -60,15 +64,6 @@ public:
     /// Bytes per line (384 pixels at 4 bits = 192 bytes)
     static constexpr int BytesPerLine = 192;
 
-    /// Default frame buffer size
-    static constexpr int DefaultFrameBufferSize = 3;
-
-    /// PAL frame rate (Hz)
-    static constexpr double PalFrameRate = 50.0;
-
-    /// NTSC frame rate (Hz)
-    static constexpr double NtscFrameRate = 60.0;
-
     /**
      * @brief Constructs a video display widget.
      * @param parent Optional parent widget.
@@ -81,7 +76,7 @@ public:
     ~VideoDisplayWidget() override;
 
     /**
-     * @brief Returns the current video format.
+     * @brief Returns the format of the latest frame on display.
      * @return The video format (PAL, NTSC, or Unknown).
      */
     [[nodiscard]] VideoStreamReceiverService::VideoFormat videoFormat() const
@@ -108,41 +103,21 @@ public:
     void setScalingMode(ScalingMode mode);
 
     /**
-     * @brief Enables or disables frame pacing.
-     * @param enabled true to enable pacing (smoother), false for low latency.
-     *
-     * When enabled, frames are buffered and displayed at a steady rate.
-     * When disabled, frames are displayed immediately on arrival.
+     * @brief Sets how long to hold frames back to hide pauses in the network.
+     * @param mode Takes effect at once, also while frames are arriving.
      */
-    void setFramePacingEnabled(bool enabled);
+    void setPlaybackMode(playbackcore::Mode mode);
 
     /**
-     * @brief Returns whether frame pacing is enabled.
-     * @return true if pacing is enabled.
+     * @brief Returns the frames waiting to be shown and the stutters since clear().
      */
-    [[nodiscard]] bool isFramePacingEnabled() const;
+    [[nodiscard]] videostream::FramePlayout::Stats playoutStats() const { return playout_.stats(); }
 
     /**
-     * @brief Returns the current frame buffer level.
-     * @return Number of frames in the buffer.
+     * @brief Replaces the clock that times the frames, so that tests can simulate time.
+     * @param clockMs Returns steady time in milliseconds.
      */
-    [[nodiscard]] int bufferedFrames() const;
-
-    /**
-     * @brief Callback interface for diagnostics timing data.
-     */
-    struct DiagnosticsCallback
-    {
-        std::function<void(qint64 displayTimeUs)> onFrameDisplayed;
-        std::function<void()> onDisplayUnderrun;
-        std::function<void(int bufferLevel)> onBufferLevelChanged;
-    };
-
-    /**
-     * @brief Sets the diagnostics callback for timing data.
-     * @param callback Callback structure with timing functions.
-     */
-    void setDiagnosticsCallback(const DiagnosticsCallback &callback);
+    void setClock(std::function<double()> clockMs) { clockMs_ = std::move(clockMs); }
 
     /**
      * @brief Sets the lines shown on the C64 screen painted while no frame is available.
@@ -169,7 +144,7 @@ public:
 
 public slots:
     /**
-     * @brief Displays a video frame.
+     * @brief Accepts a video frame that just arrived, to show it when it is due.
      * @param frameData Raw 4-bit indexed color data (packed, 2 pixels per byte).
      * @param frameNumber The frame sequence number.
      * @param format The video format (PAL or NTSC).
@@ -178,13 +153,13 @@ public slots:
                       VideoStreamReceiverService::VideoFormat format);
 
     /**
-     * @brief Clears the display to black.
+     * @brief Clears the display to black and forgets the frames still waiting.
      */
     void clear();
 
 signals:
     /**
-     * @brief Emitted when the video format changes.
+     * @brief Emitted when the format of the displayed video changes.
      * @param format The new video format.
      */
     void formatChanged(VideoStreamReceiverService::VideoFormat format);
@@ -214,23 +189,11 @@ protected:
     void focusOutEvent(QFocusEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;
 
-private slots:
-    void onDisplayTimer();
-
 private:
-    struct BufferedFrame
-    {
-        QByteArray frameData;
-        quint16 frameNumber;
-        VideoStreamReceiverService::VideoFormat format;
-    };
-
-    void convertFrameToRgb(const QByteArray &frameData, int height);
     [[nodiscard]] QRect calculateDisplayRect() const;
     void paintKeyboardIndicator(QPainter &painter) const;
-    void displayBufferedFrame(const BufferedFrame &frame);
-    void startDisplayTimer();
-    void stopDisplayTimer();
+    /// Shows the latest frame that is due, and wakes up again for the next one.
+    void showDueFrame();
 
     // Display state
     QImage displayImage_;
@@ -240,16 +203,11 @@ private:
     bool hasFrame_ = false;
     QStringList placeholderLines_;
 
-    // Frame pacing
-    bool framePacingEnabled_ = true;
-    QQueue<BufferedFrame> frameBuffer_;
+    // Timing of frames
+    videostream::FramePlayout playout_;
     QTimer *displayTimer_ = nullptr;
-    int frameBufferSize_ = DefaultFrameBufferSize;
-    bool bufferPrimed_ = false;
-
-    // Diagnostics
-    DiagnosticsCallback diagnosticsCallback_;
-    QElapsedTimer diagnosticsTimer_;
+    QElapsedTimer uptime_;
+    std::function<double()> clockMs_;
 };
 
 #endif  // VIDEODISPLAYWIDGET_H

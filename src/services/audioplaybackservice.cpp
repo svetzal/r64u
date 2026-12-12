@@ -12,39 +12,46 @@
 
 namespace {
 
+/// Size to request for the sink's own buffer: enough for the mode that queues the most.
+constexpr int SinkCapacityMs = playbackcore::timing(playbackcore::Mode::Smooth).sinkBufferMs;
+
 /**
  * @brief Presents a PlayoutBuffer to QAudioSink as an endless source of audio.
  *
- * The sink asks again only while a device has data to give, so this one always has:
- * the buffer delivers silence when it has no audio. The sink therefore keeps
- * running, and the fades around an interruption stay under control of the buffer.
+ * The buffer delivers silence when it has no audio. The sink therefore keeps running,
+ * and the fades around an interruption stay under control of the buffer.
+ *
+ * The sink fills its own buffer with all that is available. This device only offers
+ * what the sink should have queued, so the delay can change without restarting the
+ * sink. It is fine to offer nothing: the sink asks again after each 10 ms or so of output.
  */
 class PlayoutDevice : public QIODevice
 {
 public:
-    explicit PlayoutDevice(audiostream::PlayoutBuffer &buffer) : buffer_(buffer)
+    PlayoutDevice(audiostream::PlayoutBuffer &buffer, std::function<qint64()> demand)
+        : buffer_(buffer), demand_(std::move(demand))
     {
         // Unbuffered, or QIODevice itself would read ahead and add delay
         open(QIODevice::ReadOnly | QIODevice::Unbuffered);
     }
 
     [[nodiscard]] bool isSequential() const override { return true; }
-    [[nodiscard]] qint64 bytesAvailable() const override { return PlentyOfBytes; }
+    [[nodiscard]] qint64 bytesAvailable() const override { return demand_(); }
 
 protected:
     qint64 readData(char *data, qint64 maxSize) override { return buffer_.read(data, maxSize); }
     qint64 writeData(const char * /*data*/, qint64 /*maxSize*/) override { return -1; }
 
 private:
-    static constexpr qint64 PlentyOfBytes = 1024LL * 1024;
-
     audiostream::PlayoutBuffer &buffer_;
+    std::function<qint64()> demand_;
 };
 
 }  // namespace
 
 AudioPlaybackService::AudioPlaybackService(QObject *parent)
-    : IAudioPlaybackService(parent), playoutDevice_(std::make_unique<PlayoutDevice>(playout_))
+    : IAudioPlaybackService(parent),
+      playoutDevice_(std::make_unique<PlayoutDevice>(playout_, [this]() { return sinkDemand(); }))
 {
 }
 
@@ -66,6 +73,7 @@ bool AudioPlaybackService::start()
     }
 
     playout_.reset();
+    playout_.setReserve(timing_.reserveMs, timing_.maxReserveMs);
     sinkUnderruns_ = 0;
 
     const QString failure = openSink();
@@ -106,6 +114,34 @@ void AudioPlaybackService::setSourceRate(double hz)
     playout_.setSourceRate(hz);
 }
 
+void AudioPlaybackService::setPlaybackMode(playbackcore::Mode mode)
+{
+    timing_ = playbackcore::timing(mode);
+}
+
+qint64 AudioPlaybackService::sinkDemand()
+{
+    if (!audioSink_) {
+        return 0;
+    }
+
+    const qint64 capacity = audioSink_->bufferSize();
+    const qint64 free = audioSink_->bytesFree();
+    if (playout_.isPlaying() && free >= capacity) {
+        // The playout buffer never runs dry, so this thread was too busy to serve the
+        // sink. Its idle state does not tell: that needs 10 ms without any sound.
+        ++sinkUnderruns_;
+    }
+    const qint64 demand = playbackcore::bytesToQueue(
+        capacity, free, audioSink_->format().bytesForDuration(timing_.sinkBufferMs * 1000LL));
+    if (demand > 0) {
+        // Not before the sink has used up what another mode left queued, because the
+        // reserve grows while the sink takes nothing
+        playout_.setReserve(timing_.reserveMs, timing_.maxReserveMs);
+    }
+    return demand;
+}
+
 void AudioPlaybackService::setVolume(qreal volume)
 {
     volume_ = qBound(0.0, volume, 1.0);
@@ -140,23 +176,12 @@ void AudioPlaybackService::writeSamples(const QByteArray &samples, int /*sampleC
 
 void AudioPlaybackService::onStateChanged(QAudio::State state)
 {
-    switch (state) {
-    case QAudio::IdleState:
-        // The playout buffer never runs dry, so this thread was too busy to serve the sink
-        if (playout_.isPlaying()) {
-            ++sinkUnderruns_;
-        }
-        break;
-    case QAudio::StoppedState:
-        if (isPlaying_ && audioSink_ && audioSink_->error() != QAudio::NoError) {
-            const QString msg = QString("Audio error: %1").arg(audioSink_->error());
-            qCWarning(LogStreaming) << "AudioPlaybackService:" << msg;
-            emit errorReported(ErrorCategory::System, ErrorSeverity::Warning, tr("Streaming Error"),
-                               msg);
-        }
-        break;
-    default:
-        break;
+    if (state == QAudio::StoppedState && isPlaying_ && audioSink_ &&
+        audioSink_->error() != QAudio::NoError) {
+        const QString msg = QString("Audio error: %1").arg(audioSink_->error());
+        qCWarning(LogStreaming) << "AudioPlaybackService:" << msg;
+        emit errorReported(ErrorCategory::System, ErrorSeverity::Warning, tr("Streaming Error"),
+                           msg);
     }
 }
 
@@ -195,7 +220,7 @@ QString AudioPlaybackService::openSink()
 
     audioSink_ = std::make_unique<QAudioSink>(output, *format);
     audioSink_->setVolume(volume_);
-    audioSink_->setBufferSize(format->bytesForDuration(SinkBufferMs * 1000LL));
+    audioSink_->setBufferSize(format->bytesForDuration(SinkCapacityMs * 1000LL));
     connect(audioSink_.get(), &QAudioSink::stateChanged, this,
             &AudioPlaybackService::onStateChanged);
 

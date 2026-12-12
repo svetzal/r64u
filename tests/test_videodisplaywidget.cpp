@@ -6,7 +6,7 @@
  * - Construction does not crash
  * - Default scaling mode is Integer
  * - setScalingMode() stores and returns mode, emits scalingModeChanged
- * - setFramePacingEnabled() stores and returns pacing state
+ * - the playback mode decides when a frame appears, in simulated time
  * - clear() resets hasFrame state (currentFrame() returns null)
  * - sizeHint() returns PAL dimensions by default
  * - videoFormat() defaults to Unknown after construction
@@ -21,6 +21,40 @@
 #include <QSignalSpy>
 #include <QVBoxLayout>
 #include <QtTest>
+
+namespace {
+
+using playbackcore::Mode;
+using VideoFormat = VideoStreamReceiverService::VideoFormat;
+
+constexpr double SmoothDelayMs = playbackcore::timing(Mode::Smooth).videoDelayMs;
+
+/// A display whose time only passes when a test says so.
+struct Display
+{
+    Display()
+    {
+        widget.setClock([this]() { return nowMs; });
+    }
+
+    void receive(int number, VideoFormat format = VideoFormat::PAL)
+    {
+        widget.displayFrame(QByteArray(1, static_cast<char>(number)), static_cast<quint16>(number),
+                            format);
+    }
+
+    /// Returns the number of the frame on display, or -1 if there is none.
+    [[nodiscard]] int shownFrame() const
+    {
+        const QImage image = widget.currentFrame();
+        return image.isNull() ? -1 : qBlue(image.pixel(0, 0));
+    }
+
+    double nowMs = 0.0;
+    VideoDisplayWidget widget;
+};
+
+}  // namespace
 
 class TestVideoDisplayWidget : public QObject
 {
@@ -74,18 +108,77 @@ private slots:
                  VideoDisplayWidget::ScalingMode::Sharp);
     }
 
-    void testSetFramePacingEnabled_true()
+    // =========================================================================
+    // Playback mode — when a frame appears
+    // =========================================================================
+
+    void testLowLatency_showsAFrameOnArrival()
     {
-        VideoDisplayWidget widget;
-        widget.setFramePacingEnabled(true);
-        QVERIFY(widget.isFramePacingEnabled());
+        Display display;
+        display.widget.setPlaybackMode(Mode::LowLatency);
+
+        display.receive(1);
+
+        QCOMPARE(display.shownFrame(), 1);
+        QCOMPARE(display.widget.playoutStats().waitingFrames, 0);
     }
 
-    void testSetFramePacingEnabled_false()
+    void testSmooth_isTheDefaultAndHoldsFramesBack()
     {
-        VideoDisplayWidget widget;
-        widget.setFramePacingEnabled(false);
-        QVERIFY(!widget.isFramePacingEnabled());
+        Display display;
+
+        display.receive(1);
+        QCOMPARE(display.shownFrame(), -1);
+        QCOMPARE(display.widget.playoutStats().waitingFrames, 1);
+
+        display.nowMs = SmoothDelayMs + 5.0;
+        display.receive(15);
+
+        QCOMPARE(display.shownFrame(), 1);
+        QCOMPARE(display.widget.playoutStats().waitingFrames, 1);
+    }
+
+    void testSwitchToLowLatency_showsWhatWasWaiting()
+    {
+        Display display;
+        display.receive(1);
+        display.receive(2);
+
+        display.widget.setPlaybackMode(Mode::LowLatency);
+
+        QCOMPARE(display.shownFrame(), 2);
+        QCOMPARE(display.widget.playoutStats().waitingFrames, 0);
+    }
+
+    void testFormat_changesWithTheDisplayedFrameNotOnArrival()
+    {
+        Display display;
+        QSignalSpy formats(&display.widget, &VideoDisplayWidget::formatChanged);
+
+        display.receive(1, VideoFormat::NTSC);
+        QCOMPARE(display.widget.videoFormat(), VideoFormat::Unknown);
+
+        display.widget.setPlaybackMode(Mode::LowLatency);
+
+        QCOMPARE(display.widget.videoFormat(), VideoFormat::NTSC);
+        QCOMPARE(formats.count(), 1);
+        QCOMPARE(display.widget.sizeHint().height(), VideoDisplayWidget::NtscHeight);
+
+        display.receive(2, VideoFormat::Unknown);
+        QCOMPARE(display.widget.currentFrame().height(), VideoDisplayWidget::NtscHeight);
+    }
+
+    void testClear_forgetsWaitingFrames()
+    {
+        Display display;
+        display.receive(1);
+
+        display.widget.clear();
+        display.nowMs = 2 * SmoothDelayMs;
+        display.receive(2);
+
+        QCOMPARE(display.shownFrame(), -1);
+        QCOMPARE(display.widget.playoutStats().waitingFrames, 1);
     }
 
     void testClear_doesNotCrash()

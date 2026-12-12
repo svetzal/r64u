@@ -7,6 +7,7 @@
  */
 
 #include "core/audioplayoutbuffer.h"
+#include "core/playbackcore.h"
 
 #include <QtEndian>
 #include <QtMath>
@@ -19,6 +20,11 @@
 using audiostream::PlayoutBuffer;
 
 namespace {
+
+constexpr auto Smooth = playbackcore::timing(playbackcore::Mode::Smooth);
+constexpr auto LowLatency = playbackcore::timing(playbackcore::Mode::LowLatency);
+constexpr int TargetMs = Smooth.reserveMs;  // the default
+constexpr int MaxReserveMs = Smooth.maxReserveMs;
 
 constexpr int SinkRate = 48000;
 constexpr double ToneHz = 440.0;
@@ -150,8 +156,8 @@ private slots:
 
         QCOMPARE(buffer.stats().underruns, quint64(0));
         QCOMPARE(buffer.stats().trims, quint64(0));
-        QVERIFY2(lowest >= 10, qPrintable(QString::number(lowest)));
-        QVERIFY2(highest <= 250, qPrintable(QString::number(highest)));
+        QVERIFY2(lowest >= 60, qPrintable(QString::number(lowest)));
+        QVERIFY2(highest <= TargetMs + 50, qPrintable(QString::number(highest)));
         QVERIFY(listener.longestSilenceMs() < 1.0);
         QVERIFY2(listener.largestJump() <= MaxToneJump,
                  qPrintable(QString::number(listener.largestJump())));
@@ -163,7 +169,7 @@ private slots:
         PlayoutBuffer buffer;
         ToneSource source(audiostream::PalSampleRate);
         Listener listener;
-        buffer.write(source.nextMs(200));
+        buffer.write(source.nextMs(TargetMs));
         listener.hear(readMs(buffer, 10));
 
         for (int i = 0; i < 100; ++i) {
@@ -181,7 +187,7 @@ private slots:
         PlayoutBuffer buffer;
         ToneSource source(audiostream::PalSampleRate);
 
-        buffer.write(source.nextMs(PlayoutBuffer::TargetMs - 5));
+        buffer.write(source.nextMs(TargetMs - 5));
         const QByteArray tooEarly = readMs(buffer, 10);
         QVERIFY(!buffer.isPlaying());
         QCOMPARE(tooEarly, QByteArray(tooEarly.size(), '\0'));
@@ -198,7 +204,7 @@ private slots:
         PlayoutBuffer buffer;
         ToneSource source(audiostream::PalSampleRate);
         Listener listener;
-        buffer.write(source.nextMs(160));
+        buffer.write(source.nextMs(TargetMs + 10));
         for (int i = 0; i < 30; ++i) {
             listener.hear(readMs(buffer, 10));
         }
@@ -206,10 +212,10 @@ private slots:
         QVERIFY(!buffer.isPlaying());
 
         // Playback must wait for the whole reserve, or the next pause interrupts it again
-        buffer.write(source.nextMs(100));
+        buffer.write(source.nextMs(TargetMs - 50));
         listener.hear(readMs(buffer, 10));
         QVERIFY(!buffer.isPlaying());
-        QCOMPARE(listener.longestSilenceMs() > 100.0, true);
+        QVERIFY(listener.longestSilenceMs() > 50.0);
 
         buffer.write(source.nextMs(100));
         listener.hear(readMs(buffer, 50));
@@ -260,8 +266,8 @@ private slots:
 
         QCOMPARE(buffer.stats().underruns, quint64(0));
         QCOMPARE(buffer.stats().trims, quint64(0));
-        QVERIFY2(lowest >= PlayoutBuffer::TargetMs - 50, qPrintable(QString::number(lowest)));
-        QVERIFY2(highest <= PlayoutBuffer::TargetMs + 30, qPrintable(QString::number(highest)));
+        QVERIFY2(lowest >= TargetMs - 50, qPrintable(QString::number(lowest)));
+        QVERIFY2(highest <= TargetMs + 30, qPrintable(QString::number(highest)));
     }
 
     void testExcessiveReserve_isTrimmedWithoutAClick()
@@ -269,19 +275,133 @@ private slots:
         PlayoutBuffer buffer;
         ToneSource source(audiostream::PalSampleRate);
         Listener listener;
-        buffer.write(source.nextMs(200));
+        buffer.write(source.nextMs(TargetMs));
         listener.hear(readMs(buffer, 20));
 
-        buffer.write(source.nextMs(300));
+        buffer.write(source.nextMs(MaxReserveMs));
         for (int i = 0; i < 5; ++i) {
             listener.hear(readMs(buffer, 20));
         }
 
         QCOMPARE(buffer.stats().trims, quint64(1));
         QCOMPARE(buffer.stats().underruns, quint64(0));
-        QVERIFY(buffer.stats().reserveMs <= PlayoutBuffer::TargetMs);
+        QVERIFY(buffer.stats().reserveMs <= TargetMs);
         QVERIFY2(listener.largestJump() <= MaxToneJump + (2.0 * ToneAmplitude / 480.0),
                  qPrintable(QString::number(listener.largestJump())));
+    }
+
+    void testStart_dropsWhatExceedsTheTarget()
+    {
+        PlayoutBuffer buffer;
+        ToneSource source(audiostream::PalSampleRate);
+        Listener listener;
+
+        // A burst ends the fill. Playing all of it would add to the delay for good.
+        buffer.write(source.nextMs(TargetMs + 100));
+        listener.hear(readMs(buffer, 10));
+
+        QVERIFY(qAbs(buffer.stats().reserveMs - (TargetMs - 10)) <= 1);
+        QCOMPARE(buffer.stats().trims, quint64(0));
+        QVERIFY(listener.largestJump() <= MaxToneJump);
+    }
+
+    void testLowLatency_promptArrivals_playWithoutInterruption()
+    {
+        PlayoutBuffer buffer;
+        buffer.setReserve(LowLatency.reserveMs, LowLatency.maxReserveMs);
+        // The thread also has video to show, so it gets to packets up to 15 ms late
+        const auto jittery = [](double dueMs) { return dueMs + std::fmod(dueMs * 7.3, 15.0); };
+        int highest = 0;
+
+        simulate(
+            buffer, audiostream::PalSampleRate, 60.0, jittery,
+            [&](double, const QByteArray &) { highest = qMax(highest, buffer.stats().reserveMs); });
+
+        QCOMPARE(buffer.stats().targetMs, LowLatency.reserveMs);
+        QCOMPARE(buffer.stats().underruns, quint64(0));
+        QCOMPARE(buffer.stats().trims, quint64(0));
+        QVERIFY2(highest <= LowLatency.reserveMs + 20, qPrintable(QString::number(highest)));
+    }
+
+    void testLowLatency_channelHopping_fadesRatherThanClicks()
+    {
+        PlayoutBuffer buffer;
+        buffer.setReserve(LowLatency.reserveMs, LowLatency.maxReserveMs);
+        Listener listener;
+        int highest = 0;
+
+        simulate(buffer, audiostream::PalSampleRate, 20.0, channelHopping,
+                 [&](double, const QByteArray &output) {
+                     listener.hear(output);
+                     highest = qMax(highest, buffer.stats().reserveMs);
+                 });
+
+        QVERIFY(buffer.stats().underruns > 0);  // the accepted price of this mode
+        QVERIFY(highest <= LowLatency.maxReserveMs);
+        QVERIFY2(listener.largestJump() <= MaxToneJump + (2.0 * ToneAmplitude / 240.0),
+                 qPrintable(QString::number(listener.largestJump())));
+    }
+
+    void testSwitchToLowLatency_skipsAheadWithoutAClick()
+    {
+        PlayoutBuffer buffer;
+        ToneSource source(audiostream::PalSampleRate);
+        Listener listener;
+        buffer.write(source.nextMs(TargetMs));
+        listener.hear(readMs(buffer, 20));
+
+        buffer.setReserve(LowLatency.reserveMs, LowLatency.maxReserveMs);
+
+        QVERIFY(qAbs(buffer.stats().reserveMs - LowLatency.reserveMs) <= 1);
+        listener.hear(readMs(buffer, 20));
+        QVERIFY(buffer.isPlaying());
+        QCOMPARE(buffer.stats().trims, quint64(0));
+        QCOMPARE(buffer.stats().underruns, quint64(0));
+        QVERIFY2(listener.largestJump() <= MaxToneJump + (2.0 * ToneAmplitude / 480.0),
+                 qPrintable(QString::number(listener.largestJump())));
+    }
+
+    void testSwitchToSmooth_fadesOutUntilTheReserveIsComplete()
+    {
+        PlayoutBuffer buffer;
+        buffer.setReserve(LowLatency.reserveMs, LowLatency.maxReserveMs);
+        ToneSource source(audiostream::PalSampleRate);
+        Listener listener;
+        buffer.write(source.nextMs(LowLatency.reserveMs));
+        listener.hear(readMs(buffer, 10));
+        QVERIFY(buffer.isPlaying());
+
+        buffer.setReserve(Smooth.reserveMs, Smooth.maxReserveMs);
+        int silentMs = 0;
+        while (!buffer.isPlaying() && silentMs < 1000) {
+            listener.hear(readMs(buffer, 10));
+            buffer.write(source.nextMs(10));
+            silentMs += 10;
+        }
+        listener.hear(readMs(buffer, 10));
+
+        QVERIFY2(qAbs(silentMs - (Smooth.reserveMs - LowLatency.reserveMs + 10)) <= 20,
+                 qPrintable(QString::number(silentMs)));
+        QVERIFY(qAbs(buffer.stats().reserveMs - Smooth.reserveMs) <= 11);
+        QCOMPARE(buffer.stats().underruns, quint64(0));
+        QVERIFY2(listener.largestJump() <= MaxToneJump + (ToneAmplitude / 240.0) + 1.0,
+                 qPrintable(QString::number(listener.largestJump())));
+    }
+
+    void testSwitchWhileFilling_startsAtTheNewTarget()
+    {
+        PlayoutBuffer buffer;
+        ToneSource source(audiostream::PalSampleRate);
+        buffer.write(source.nextMs(TargetMs - 20));
+        readMs(buffer, 10);
+        QVERIFY(!buffer.isPlaying());
+
+        buffer.setReserve(LowLatency.reserveMs, LowLatency.maxReserveMs);
+        readMs(buffer, 10);
+
+        QVERIFY(buffer.isPlaying());
+        QVERIFY(buffer.stats().reserveMs <= LowLatency.reserveMs);
+        QCOMPARE(buffer.stats().trims, quint64(0));
     }
 
     void testNobodyReading_reserveStaysBounded()
@@ -291,7 +411,7 @@ private slots:
 
         for (int i = 0; i < 1000; ++i) {
             buffer.write(source.nextMs(10));
-            QVERIFY(buffer.stats().reserveMs <= 2 * PlayoutBuffer::MaxReserveMs);
+            QVERIFY(buffer.stats().reserveMs <= 2 * MaxReserveMs);
         }
     }
 
@@ -299,7 +419,7 @@ private slots:
     {
         PlayoutBuffer oddly;
         PlayoutBuffer evenly;
-        const QByteArray audio = ToneSource(audiostream::PalSampleRate).nextMs(200);
+        const QByteArray audio = ToneSource(audiostream::PalSampleRate).nextMs(TargetMs);
         oddly.write(audio);
         evenly.write(audio);
 
@@ -327,7 +447,7 @@ private slots:
     {
         PlayoutBuffer buffer;
         buffer.setSinkFormat(44100, 2);
-        buffer.write(ToneSource(audiostream::PalSampleRate).nextMs(400));
+        buffer.write(ToneSource(audiostream::PalSampleRate).nextMs(TargetMs + 1));
 
         QByteArray output(44100 / 10 * 4, '\0');  // 100 ms
         buffer.read(output.data(), output.size());
@@ -341,14 +461,14 @@ private slots:
             previous = sample;
         }
         QVERIFY(qAbs(risingCrossings - 44) <= 1);  // 440 Hz for 0.1 s
-        QVERIFY(qAbs(buffer.stats().reserveMs - 300) <= 1);
+        QVERIFY(qAbs(buffer.stats().reserveMs - (TargetMs - 100)) <= 2);
     }
 
     void testMonoSink_mixesBothChannels()
     {
         PlayoutBuffer buffer;
         buffer.setSinkFormat(SinkRate, 1);
-        QByteArray audio(48000 / 5 * 4, '\0');
+        QByteArray audio(static_cast<qsizetype>(48) * TargetMs * 4, '\0');
         for (qsizetype i = 0; i < audio.size(); i += 4) {
             qToLittleEndian<qint16>(1000, audio.data() + i);
             qToLittleEndian<qint16>(3000, audio.data() + i + 2);
@@ -368,10 +488,10 @@ private slots:
         PlayoutBuffer buffer;
         buffer.setSinkFormat(SinkRate, 1);
         ToneSource source(audiostream::PalSampleRate);
-        buffer.write(source.nextMs(160));
+        buffer.write(source.nextMs(TargetMs + 10));
         readMs(buffer, 400);
         QCOMPARE(buffer.stats().underruns, quint64(1));
-        buffer.write(source.nextMs(160));
+        buffer.write(source.nextMs(TargetMs + 10));
         readMs(buffer, 1);
         QVERIFY(buffer.isPlaying());
 

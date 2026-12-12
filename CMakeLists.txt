@@ -134,6 +134,7 @@ set(SOURCES
     src/core/audiopacketsequencer.cpp
     src/core/audioplayoutbuffer.cpp
     src/core/videostreamcore.cpp
+    src/core/videoframeplayout.cpp
     src/core/avicore.cpp
     src/services/videorecordingservice.cpp
     src/services/screenshotservice.cpp
@@ -288,6 +289,8 @@ set(HEADERS
     src/core/audiopacketsequencer.h
     src/core/audioplayoutbuffer.h
     src/core/videostreamcore.h
+    src/core/videoframeplayout.h
+    src/core/playbackcore.h
     src/core/avicore.h
     src/services/videorecordingservice.h
     src/services/vic2frameconverter.h

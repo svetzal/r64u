@@ -40,6 +40,8 @@ bool StreamingService::startStreaming()
 
 void StreamingService::stopStreaming() {}
 
+void StreamingService::setPlaybackMode(playbackcore::Mode /*mode*/) {}
+
 bool StreamingService::stopStreamingBeforeExit(std::chrono::milliseconds /*timeout*/)
 {
     return true;
@@ -88,10 +90,14 @@ QString VideoRecordingService::prepareRecordingPath()
 
 #include "services/vic2frameconverter.h"
 
-QImage Vic2::convertFrame(const QByteArray & /*frameData*/,
-                          IVideoStreamReceiverService::VideoFormat /*format*/)
+/// Makes a picture of one colour, whose blue part is the first byte of the frame.
+QImage Vic2::convertFrame(const QByteArray &frameData,
+                          IVideoStreamReceiverService::VideoFormat format)
 {
-    return QImage();
+    QImage image(384, format == IVideoStreamReceiverService::VideoFormat::NTSC ? 240 : 272,
+                 QImage::Format_RGB32);
+    image.fill(qRgb(0, 0, frameData.isEmpty() ? 0 : static_cast<uchar>(frameData.front())));
+    return image;
 }
 
 // ---------------------------------------------------------------------------
@@ -105,6 +111,11 @@ StreamingDiagnosticsService::StreamingDiagnosticsService(QObject *parent) : QObj
 StreamingDiagnosticsService::~StreamingDiagnosticsService() = default;
 
 void StreamingDiagnosticsService::reset() {}
+
+void StreamingDiagnosticsService::setVideoPlayoutSource(
+    std::function<videostream::FramePlayout::Stats()> /*source*/)
+{
+}
 
 void StreamingDiagnosticsService::attachVideoReceiver(VideoStreamReceiverService * /*receiver*/) {}
 

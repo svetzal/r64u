@@ -177,6 +177,7 @@ Live video and audio streaming from the C64U device.
 - ✅ Audio streaming with a reserve that hides network pauses
 - ✅ Keyboard input forwarding (PETSCII via REST API)
 - ✅ Start/stop stream controls
+- ✅ Choice between smooth and low latency playback, persisted as `view/playbackMode`
 
 ## Feature Specifications
 
@@ -331,11 +332,21 @@ Live video and audio streaming from the C64U device.
 - ✅ Display with proper aspect ratio scaling
 - ✅ Auto-detect video format from stream
 
+**Playback Mode** (one setting for picture and sound, changeable while streaming):
+
+| Mode | Sound in reserve | Sound in the audio output | Frame shown after |
+|------|------------------|---------------------------|-------------------|
+| Smooth (default) | 200 ms | 80 ms | 280 ms |
+| Low latency | 40 ms | 30 ms | on arrival |
+
+- ✅ Smooth: frames shown at the C64's own rate (PAL 50.125 Hz, NTSC 59.826 Hz), as late as the sound
+- ✅ Recordings take frames and sound as they arrive, whatever the mode; keyboard input is never delayed
+
 **Audio Streaming:**
 - ✅ Receive UDP audio stream on port 21001
 - ✅ 16-bit stereo samples at ~48kHz (PAL: 47982.887 Hz, NTSC: 47940.341 Hz)
 - ✅ Packets put back in order, and lost ones replaced by a short fade
-- ✅ Reserve of about 150 ms that hides pauses in arrivals, plus 80 ms in the audio output
+- ✅ Reserve of sound that hides pauses in arrivals, its size set by the playback mode
 - ✅ Resampling from the C64's rate to that of the audio output, with a speed correction of at most 0.5% that holds the reserve at its target
 - ✅ Fade out, refill and fade in when the reserve runs out
 - ✅ Qt Multimedia audio output

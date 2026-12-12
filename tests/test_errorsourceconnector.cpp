@@ -150,6 +150,7 @@ public:
     void stop() override {}
     [[nodiscard]] bool isPlaying() const override { return false; }
     void setSourceRate(double /*hz*/) override {}
+    void setPlaybackMode(playbackcore::Mode /*mode*/) override {}
     void writeSamples(const QByteArray & /*samples*/, int /*sampleCount*/) override {}
 
     void emitError(const QString &msg)

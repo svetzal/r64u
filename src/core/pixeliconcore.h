@@ -122,6 +122,7 @@ enum class Icon {
     Record,
     StopRecording,
     Stats,
+    LowLatency,
     FullScreen,
     // Config
     SaveToFlash,
@@ -152,7 +153,7 @@ enum class Icon {
 };
 
 /// Every Icon value, for iteration in tests and tooling.
-inline constexpr std::array<Icon, 54> AllIcons{
+inline constexpr std::array<Icon, 55> AllIcons{
     Icon::Connect,
     Icon::Disconnect,
     Icon::Reset,
@@ -183,6 +184,7 @@ inline constexpr std::array<Icon, 54> AllIcons{
     Icon::Record,
     Icon::StopRecording,
     Icon::Stats,
+    Icon::LowLatency,
     Icon::FullScreen,
     Icon::SaveToFlash,
     Icon::LoadFromFlash,
@@ -469,6 +471,14 @@ inline constexpr Rows kStats{
     ".krrk.kyyk.kggk.", ".kkkk.kkkk.kkkk.", "................", "................",
 };
 
+/// A lightning bolt.
+inline constexpr Rows kLowLatency{
+    "................", ".......kkkkkk...", "......kyyyyk....", "......kyyyk.....",
+    ".....kyyyyk.....", ".....kyyyk......", "....kyyyykkkk...", "....kyyyyyyyk...",
+    "....kkkkyyyk....", "......kyyyk.....", "......kyyk......", ".....kyyk.......",
+    ".....kyk........", "....kyk.........", "....kk..........", "................",
+};
+
 /// Four corner brackets.
 inline constexpr Rows kFullScreen{
     "................", ".kkkkk....kkkkk.", ".kcccck..kcccck.", ".kckkkk..kkkkck.",
@@ -725,6 +735,8 @@ inline constexpr Rows kConfig{
         return kStopSquare;
     case Icon::Stats:
         return kStats;
+    case Icon::LowLatency:
+        return kLowLatency;
     case Icon::FullScreen:
         return kFullScreen;
     case Icon::SaveToFlash:

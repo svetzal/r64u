@@ -15,6 +15,8 @@
 #include <QKeyEvent>
 #include <QPainter>
 
+#include <cmath>
+
 namespace {
 
 /// Layout of the keyboard badge in the bottom-right corner.
@@ -46,15 +48,16 @@ VideoDisplayWidget::VideoDisplayWidget(QWidget *parent)
     // Enable keyboard focus
     setFocusPolicy(Qt::StrongFocus);
 
-    // Set up display timer for frame pacing
+    uptime_.start();
+    clockMs_ = [this]() { return static_cast<double>(uptime_.nsecsElapsed()) / 1e6; };
+
+    displayTimer_->setSingleShot(true);
     displayTimer_->setTimerType(Qt::PreciseTimer);
-    connect(displayTimer_, &QTimer::timeout, this, &VideoDisplayWidget::onDisplayTimer);
+    connect(displayTimer_, &QTimer::timeout, this, &VideoDisplayWidget::showDueFrame);
+    setPlaybackMode(playbackcore::Mode::Smooth);
 }
 
-VideoDisplayWidget::~VideoDisplayWidget()
-{
-    stopDisplayTimer();
-}
+VideoDisplayWidget::~VideoDisplayWidget() = default;
 
 QSize VideoDisplayWidget::sizeHint() const
 {
@@ -80,56 +83,48 @@ void VideoDisplayWidget::displayFrame(const QByteArray &frameData, quint16 frame
                       << "data size:" << frameData.size() << "format:" << static_cast<int>(format);
     }
 
-    // Handle format change - this affects timing so handle before buffering
-    if (format != videoFormat_ && format != VideoStreamReceiverService::VideoFormat::Unknown) {
-        LOG_VERBOSE() << "VideoDisplayWidget: Format changed to"
-                      << (format == VideoStreamReceiverService::VideoFormat::PAL ? "PAL" : "NTSC");
-        videoFormat_ = format;
-        int height =
-            (format == VideoStreamReceiverService::VideoFormat::NTSC) ? NtscHeight : PalHeight;
-        displayImage_ = QImage(FrameWidth, height, QImage::Format_RGB32);
+    // A frame of unknown format is taken for one like those before it
+    const auto knownFormat =
+        format == VideoStreamReceiverService::VideoFormat::Unknown ? videoFormat_ : format;
+    const bool isNtsc = knownFormat == VideoStreamReceiverService::VideoFormat::NTSC;
+    playout_.push({frameData, frameNumber, isNtsc ? NtscHeight : PalHeight}, clockMs_());
+    showDueFrame();
+}
 
-        // Restart timer with new frame rate if running
-        if (displayTimer_->isActive()) {
-            stopDisplayTimer();
-            startDisplayTimer();
+void VideoDisplayWidget::setPlaybackMode(playbackcore::Mode mode)
+{
+    playout_.setDelay(playbackcore::timing(mode).videoDelayMs);
+    showDueFrame();
+}
+
+void VideoDisplayWidget::showDueFrame()
+{
+    const double nowMs = clockMs_();
+    if (const auto frame = playout_.take(nowMs)) {
+        const auto format = frame->height == NtscHeight
+                                ? VideoStreamReceiverService::VideoFormat::NTSC
+                                : VideoStreamReceiverService::VideoFormat::PAL;
+        displayImage_ = Vic2::convertFrame(frame->data, format);
+        hasFrame_ = true;
+        update();
+
+        if (format != videoFormat_) {
+            videoFormat_ = format;
+            emit formatChanged(format);
         }
-
-        emit formatChanged(format);
     }
 
-    if (framePacingEnabled_) {
-        // Buffer the frame for paced display
-        BufferedFrame bufferedFrame{frameData, frameNumber, format};
-        frameBuffer_.enqueue(bufferedFrame);
-
-        // Report buffer level change
-        if (diagnosticsCallback_.onBufferLevelChanged) {
-            diagnosticsCallback_.onBufferLevelChanged(frameBuffer_.size());
-        }
-
-        // Check if buffer is primed and start timer
-        if (!bufferPrimed_ && frameBuffer_.size() >= frameBufferSize_ / 2) {
-            bufferPrimed_ = true;
-            startDisplayTimer();
-        }
-
-        // Prevent buffer overflow - drop oldest frames if too full
-        while (frameBuffer_.size() > static_cast<qsizetype>(frameBufferSize_) * 2) {
-            frameBuffer_.dequeue();
-        }
+    if (const auto dueMs = playout_.nextDueMs()) {
+        displayTimer_->start(qMax(0, static_cast<int>(std::ceil(*dueMs - nowMs))));
     } else {
-        // Display immediately (low latency mode)
-        BufferedFrame frame{frameData, frameNumber, format};
-        displayBufferedFrame(frame);
+        displayTimer_->stop();
     }
 }
 
 void VideoDisplayWidget::clear()
 {
-    stopDisplayTimer();
-    frameBuffer_.clear();
-    bufferPrimed_ = false;
+    displayTimer_->stop();
+    playout_.reset();
     displayImage_.fill(Qt::black);
     hasFrame_ = false;
     update();
@@ -237,14 +232,6 @@ void VideoDisplayWidget::setPlaceholderLines(const QStringList &lines)
     }
 }
 
-void VideoDisplayWidget::convertFrameToRgb(const QByteArray &frameData, int height)
-{
-    IVideoStreamReceiverService::VideoFormat fmt =
-        (height == NtscHeight) ? IVideoStreamReceiverService::VideoFormat::NTSC
-                               : IVideoStreamReceiverService::VideoFormat::PAL;
-    displayImage_ = Vic2::convertFrame(frameData, fmt);
-}
-
 QRect VideoDisplayWidget::calculateDisplayRect() const
 {
     if (displayImage_.isNull()) {
@@ -322,95 +309,4 @@ void VideoDisplayWidget::mousePressEvent(QMouseEvent *event)
     // Click to focus
     setFocus(Qt::MouseFocusReason);
     QWidget::mousePressEvent(event);
-}
-
-void VideoDisplayWidget::setFramePacingEnabled(bool enabled)
-{
-    if (framePacingEnabled_ == enabled) {
-        return;
-    }
-
-    framePacingEnabled_ = enabled;
-
-    if (!enabled) {
-        // Switching to low latency mode - stop timer and clear buffer
-        stopDisplayTimer();
-        frameBuffer_.clear();
-        bufferPrimed_ = false;
-    }
-    // If enabling, timer will start when buffer is primed
-}
-
-bool VideoDisplayWidget::isFramePacingEnabled() const
-{
-    return framePacingEnabled_;
-}
-
-int VideoDisplayWidget::bufferedFrames() const
-{
-    return frameBuffer_.size();
-}
-
-void VideoDisplayWidget::setDiagnosticsCallback(const DiagnosticsCallback &callback)
-{
-    diagnosticsCallback_ = callback;
-    if (callback.onFrameDisplayed || callback.onDisplayUnderrun || callback.onBufferLevelChanged) {
-        diagnosticsTimer_.start();
-    }
-}
-
-void VideoDisplayWidget::onDisplayTimer()
-{
-    if (frameBuffer_.isEmpty()) {
-        // Buffer underrun
-        if (diagnosticsCallback_.onDisplayUnderrun) {
-            diagnosticsCallback_.onDisplayUnderrun();
-        }
-        return;
-    }
-
-    BufferedFrame frame = frameBuffer_.dequeue();
-    displayBufferedFrame(frame);
-
-    // Report buffer level change
-    if (diagnosticsCallback_.onBufferLevelChanged) {
-        diagnosticsCallback_.onBufferLevelChanged(frameBuffer_.size());
-    }
-}
-
-void VideoDisplayWidget::displayBufferedFrame(const BufferedFrame &frame)
-{
-    // Convert and display
-    int height =
-        (videoFormat_ == VideoStreamReceiverService::VideoFormat::NTSC) ? NtscHeight : PalHeight;
-    convertFrameToRgb(frame.frameData, height);
-    hasFrame_ = true;
-
-    // Report frame display time
-    if (diagnosticsCallback_.onFrameDisplayed && diagnosticsTimer_.isValid()) {
-        qint64 timeUs = diagnosticsTimer_.nsecsElapsed() / 1000;
-        diagnosticsCallback_.onFrameDisplayed(timeUs);
-    }
-
-    update();
-}
-
-void VideoDisplayWidget::startDisplayTimer()
-{
-    if (!displayTimer_->isActive()) {
-        // Calculate interval based on video format
-        // PAL: 50 Hz = 20ms, NTSC: 60 Hz ≈ 16.67ms
-        double frameRate = (videoFormat_ == VideoStreamReceiverService::VideoFormat::NTSC)
-                               ? NtscFrameRate
-                               : PalFrameRate;
-        int intervalMs = static_cast<int>(1000.0 / frameRate);
-        displayTimer_->start(intervalMs);
-    }
-}
-
-void VideoDisplayWidget::stopDisplayTimer()
-{
-    if (displayTimer_->isActive()) {
-        displayTimer_->stop();
-    }
 }

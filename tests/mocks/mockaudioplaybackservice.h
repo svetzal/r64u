@@ -8,6 +8,8 @@
 
 #include "services/iaudioplaybackservice.h"
 
+#include <optional>
+
 /**
  * @brief Mock implementation of IAudioPlaybackService for testing.
  *
@@ -38,6 +40,8 @@ public:
 
     void setSourceRate(double hz) override { sourceRate_ = hz; }
 
+    void setPlaybackMode(playbackcore::Mode mode) override { playbackMode_ = mode; }
+
     void writeSamples(const QByteArray & /*samples*/, int /*sampleCount*/) override {}
 
     /// @name Mock control methods
@@ -48,6 +52,11 @@ public:
     [[nodiscard]] int mockStopCallCount() const { return stopCalled_; }
     /// The last rate set, or 0 when there was none.
     [[nodiscard]] double mockSourceRate() const { return sourceRate_; }
+    /// The last mode set, if any.
+    [[nodiscard]] std::optional<playbackcore::Mode> mockPlaybackMode() const
+    {
+        return playbackMode_;
+    }
     /// @}
 
 private:
@@ -56,6 +65,7 @@ private:
     int startCalled_ = 0;
     int stopCalled_ = 0;
     double sourceRate_ = 0.0;
+    std::optional<playbackcore::Mode> playbackMode_;
 };
 
 #endif  // MOCKAUDIOPLAYBACKSERVICE_H
