@@ -3,23 +3,27 @@
 
 #include "iaudioplaybackservice.h"
 
+#include "core/audioplayoutbuffer.h"
+
 #include <QAudioFormat>
 #include <QAudioSink>
 #include <QByteArray>
-#include <QElapsedTimer>
 #include <QIODevice>
-#include <QMutex>
-#include <QObject>
 
 #include <functional>
 #include <memory>
+#include <optional>
 
 /**
  * @brief Service for audio playback using Qt Multimedia.
  *
- * This class handles audio playback of 16-bit stereo samples from the
- * C64 Ultimate device. It uses QAudioSink for low-latency audio output
- * and handles sample rate conversion if needed.
+ * This class plays the 16-bit stereo samples from the C64 Ultimate device. Samples
+ * may be written in bursts: an audiostream::PlayoutBuffer evens them out and
+ * converts them from the rate of the C64 to that of the audio output.
+ *
+ * The audio output pulls what it needs from that buffer, on the thread of this
+ * object. Between pulls it lives off its own buffer of SinkBufferMs, so that this
+ * thread may be busy for about 50 ms without interrupting the sound.
  *
  * @par Example usage:
  * @code
@@ -37,14 +41,11 @@ class AudioPlaybackService : public IAudioPlaybackService
     Q_OBJECT
 
 public:
-    // closest standard rate to C64 audio
+    /// The standard rate closest to that of C64 audio.
     static constexpr int DefaultSampleRate = 48000;
 
-    static constexpr double PalSourceRate = 47982.8869047619;
-    static constexpr double NtscSourceRate = 47940.3408482143;
-    static constexpr int Channels = 2;
-    static constexpr int BitsPerSample = 16;
-    static constexpr int BytesPerFrame = 4;
+    /// Requested size of the audio output's own buffer. It is only a request.
+    static constexpr int SinkBufferMs = 80;
 
     explicit AudioPlaybackService(QObject *parent = nullptr);
     /// Stops playback without emitting playbackStateChanged.
@@ -53,34 +54,26 @@ public:
     bool start() override;
     void stop() override;
     [[nodiscard]] bool isPlaying() const override { return isPlaying_; }
-
-    void setSampleRate(int rate);
-    [[nodiscard]] int sampleRate() const { return sampleRate_; }
+    void setSourceRate(double hz) override;
 
     void setVolume(qreal volume);
     [[nodiscard]] qreal volume() const;
 
-    /**
-     * @brief Callback interface for diagnostics timing data.
-     */
-    struct DiagnosticsCallback
-    {
-        std::function<void(qint64 writeTimeUs, qint64 bytesWritten, qint64 bytesDropped)>
-            onSamplesWritten;
-        std::function<void()> onPlaybackUnderrun;
-    };
+    /// The state of the reserve since start(). Counts every audible interruption.
+    [[nodiscard]] audiostream::PlayoutBuffer::Stats stats() const;
 
     /**
-     * @brief Sets the diagnostics callback.
-     *
-     * When set, callbacks are invoked during packet processing
-     * to provide high-frequency timing data for diagnostics.
+     * @brief Chooses the 16-bit format that an audio output supports and suits C64 audio best.
+     * @param preferredRate The rate that the output prefers.
+     * @param isSupported Tells whether the output supports a format.
+     * @return The format, or std::nullopt if the output supports none that this service can play.
      */
-    void setDiagnosticsCallback(const DiagnosticsCallback &callback);
+    [[nodiscard]] static std::optional<QAudioFormat>
+    chooseFormat(int preferredRate, const std::function<bool(const QAudioFormat &)> &isSupported);
 
 public slots:
     /**
-     * @brief Writes audio samples for playback.
+     * @brief Adds audio samples for playback, at any time and in any amount.
      * @param samples Interleaved stereo samples (16-bit signed, little-endian).
      * @param sampleCount Number of stereo sample pairs.
      */
@@ -88,28 +81,24 @@ public slots:
 
 signals:
     void playbackStateChanged(bool playing);
-    void bufferUnderrun();
 
 private slots:
     void onStateChanged(QAudio::State state);
 
 private:
+    /// Creates and starts the audio sink. Returns why it failed, or an empty string.
+    [[nodiscard]] QString openSink();
     /// Stops and releases the audio sink. Emits nothing.
     void releaseSink();
-    void createAudioSink();
 
+    audiostream::PlayoutBuffer playout_;
+    quint64 sinkUnderruns_ = 0;
+
+    std::unique_ptr<QIODevice> playoutDevice_;  ///< Reads from playout_; outlives the sink
     std::unique_ptr<QAudioSink> audioSink_;
-    QIODevice *audioDevice_ = nullptr;
-    QAudioFormat audioFormat_;
 
-    int sampleRate_ = DefaultSampleRate;
     qreal volume_ = 1.0;
-
     bool isPlaying_ = false;
-    QMutex writeMutex_;
-
-    DiagnosticsCallback diagnosticsCallback_;
-    QElapsedTimer diagnosticsTimer_;
 };
 
 #endif  // AUDIOPLAYBACKSERVICE_H

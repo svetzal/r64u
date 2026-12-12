@@ -131,6 +131,8 @@ set(SOURCES
     src/core/streamadvicecore.cpp
     src/core/restresponsecore.cpp
     src/core/audiostreamcore.cpp
+    src/core/audiopacketsequencer.cpp
+    src/core/audioplayoutbuffer.cpp
     src/core/videostreamcore.cpp
     src/core/avicore.cpp
     src/services/videorecordingservice.cpp
@@ -283,6 +285,8 @@ set(HEADERS
     src/core/streamadvicecore.h
     src/core/restresponsecore.h
     src/core/audiostreamcore.h
+    src/core/audiopacketsequencer.h
+    src/core/audioplayoutbuffer.h
     src/core/videostreamcore.h
     src/core/avicore.h
     src/services/videorecordingservice.h

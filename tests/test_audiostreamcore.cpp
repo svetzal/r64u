@@ -3,7 +3,7 @@
  * @brief Unit tests for pure audio stream packet parsing and rate calculation functions.
  *
  * Tests the audiostream:: namespace functions which are pure (no I/O, no sockets).
- * Exercises packet parsing, sequence number analysis, and flush interval calculation.
+ * Exercises packet parsing and sample rate selection.
  */
 
 #include "core/audiostreamcore.h"
@@ -88,83 +88,6 @@ private slots:
         auto result = audiostream::parsePacket(makePacket(1));
         QVERIFY(result.has_value());
         QCOMPARE(result->sequenceNumber, static_cast<quint16>(1));
-    }
-
-    // =========================================================
-    // analyzeSequence — normal cases
-    // =========================================================
-
-    void analyzeSequence_consecutive_noDiscontinuity()
-    {
-        auto analysis = audiostream::analyzeSequence(6, 5);
-        QVERIFY(!analysis.isDiscontinuity);
-        QCOMPARE(analysis.gap, static_cast<quint16>(0));
-    }
-
-    void analyzeSequence_gap_isDiscontinuity()
-    {
-        // 5 → 8: expected 6, got 8, gap = 2
-        auto analysis = audiostream::analyzeSequence(8, 5);
-        QVERIFY(analysis.isDiscontinuity);
-        QCOMPARE(analysis.gap, static_cast<quint16>(2));
-    }
-
-    void analyzeSequence_singleMissingPacket()
-    {
-        // 10 → 12: gap = 1
-        auto analysis = audiostream::analyzeSequence(12, 10);
-        QVERIFY(analysis.isDiscontinuity);
-        QCOMPARE(analysis.gap, static_cast<quint16>(1));
-    }
-
-    // =========================================================
-    // analyzeSequence — wraparound
-    // =========================================================
-
-    void analyzeSequence_wraparound_noDiscontinuity()
-    {
-        // Normal 0xFFFF → 0 wraparound
-        auto analysis = audiostream::analyzeSequence(0, 0xFFFF);
-        QVERIFY(!analysis.isDiscontinuity);
-    }
-
-    void analyzeSequence_wraparoundWithGap()
-    {
-        // 0xFFFE → 1: expected 0xFFFF, got 1, gap = 2
-        auto analysis = audiostream::analyzeSequence(1, 0xFFFE);
-        QVERIFY(analysis.isDiscontinuity);
-        QCOMPARE(analysis.gap, static_cast<quint16>(2));
-    }
-
-    // =========================================================
-    // analyzeSequence — large gap (treated as reset)
-    // =========================================================
-
-    void analyzeSequence_largeGap_notDiscontinuity()
-    {
-        // Gap > 1000 → treated as a counter reset, not a discontinuity
-        auto analysis = audiostream::analyzeSequence(5000, 5);
-        QVERIFY(!analysis.isDiscontinuity);
-    }
-
-    // =========================================================
-    // calculateFlushIntervalUs
-    // =========================================================
-
-    void calculateFlushInterval_palRate()
-    {
-        // 192 / 47982.887 * 1e6 ≈ 4001 µs
-        int interval = audiostream::calculateFlushIntervalUs(audiostream::PalSampleRate);
-        QVERIFY(interval >= 3900);
-        QVERIFY(interval <= 4100);
-    }
-
-    void calculateFlushInterval_ntscRate()
-    {
-        // 192 / 47940.341 * 1e6 ≈ 4005 µs
-        int interval = audiostream::calculateFlushIntervalUs(audiostream::NtscSampleRate);
-        QVERIFY(interval >= 3900);
-        QVERIFY(interval <= 4100);
     }
 
     // =========================================================

@@ -82,7 +82,6 @@ private:
     void updateCompactDisplay(const DiagnosticsSnapshot &snapshot);
     void updateDetailedDisplay(const DiagnosticsSnapshot &snapshot);
     void updateQualityIndicator(QualityLevel level);
-    static QString formatBytes(quint64 bytes);
 
     DisplayMode displayMode_ = DisplayMode::Compact;
 
@@ -117,8 +116,7 @@ private:
     QLabel *audioJitterLabel_ = nullptr;
 
     // Audio playback metrics labels
-    QLabel *audioWriteJitterLabel_ = nullptr;
-    QLabel *audioDroppedLabel_ = nullptr;
+    QLabel *audioSkipsLabel_ = nullptr;
 };
 
 #endif  // STREAMINGDIAGNOSTICSWIDGET_H

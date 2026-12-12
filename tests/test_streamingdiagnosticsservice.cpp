@@ -56,7 +56,7 @@ private slots:
         QCOMPARE(snapshot.videoPacketsLost, static_cast<quint64>(0));
         QCOMPARE(snapshot.videoFramesCompleted, static_cast<quint64>(0));
         QCOMPARE(snapshot.audioPacketsReceived, static_cast<quint64>(0));
-        QCOMPARE(snapshot.audioBufferUnderruns, static_cast<quint64>(0));
+        QCOMPARE(snapshot.audioPlayout.underruns, static_cast<quint64>(0));
     }
 
     void testSnapshotAfterEnable()
@@ -131,8 +131,20 @@ private slots:
 
         // All callback functions should be set
         QVERIFY(callback.onPacketReceived != nullptr);
-        QVERIFY(callback.onBufferUnderrun != nullptr);
         QVERIFY(callback.onSampleDiscontinuity != nullptr);
+    }
+
+    void testSnapshot_reportsTheStateOfPlayback()
+    {
+        StreamingDiagnosticsService diagnostics;
+        diagnostics.setAudioPlayoutSource(
+            []() { return audiostream::PlayoutBuffer::Stats{140, 3, 1}; });
+
+        const DiagnosticsSnapshot snapshot = diagnostics.currentSnapshot();
+
+        QCOMPARE(snapshot.audioPlayout.reserveMs, 140);
+        QCOMPARE(snapshot.audioPlayout.underruns, quint64(3));
+        QCOMPARE(snapshot.audioPlayout.trims, quint64(1));
     }
 
     void testVideoPacketCallback()

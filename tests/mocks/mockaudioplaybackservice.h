@@ -36,6 +36,8 @@ public:
 
     [[nodiscard]] bool isPlaying() const override { return isPlaying_; }
 
+    void setSourceRate(double hz) override { sourceRate_ = hz; }
+
     void writeSamples(const QByteArray & /*samples*/, int /*sampleCount*/) override {}
 
     /// @name Mock control methods
@@ -44,6 +46,8 @@ public:
 
     [[nodiscard]] int mockStartCallCount() const { return startCalled_; }
     [[nodiscard]] int mockStopCallCount() const { return stopCalled_; }
+    /// The last rate set, or 0 when there was none.
+    [[nodiscard]] double mockSourceRate() const { return sourceRate_; }
     /// @}
 
 private:
@@ -51,6 +55,7 @@ private:
     bool isPlaying_ = false;
     int startCalled_ = 0;
     int stopCalled_ = 0;
+    double sourceRate_ = 0.0;
 };
 
 #endif  // MOCKAUDIOPLAYBACKSERVICE_H

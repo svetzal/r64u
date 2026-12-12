@@ -128,13 +128,10 @@ void StreamingDiagnosticsService::onVideoStatsUpdated(quint64 /*bytesReceived*/,
 {
 }
 
-void StreamingDiagnosticsService::onAudioStatsUpdated(quint64 /*bytesReceived*/,
-                                                      quint64 /*samplesDecoded*/,
-                                                      int /*bufferLevel*/)
+void StreamingDiagnosticsService::onAudioStatsUpdated(quint64 /*packetsReceived*/,
+                                                      quint64 /*packetsLost*/)
 {
 }
-
-void StreamingDiagnosticsService::onAudioBufferUnderrun() {}
 
 // ---------------------------------------------------------------------------
 // StreamingService::createDefault stub

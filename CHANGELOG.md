@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Streaming now works with a device that has a network password; in 0.12.0 the device silently ignored the stream commands
 - A stream that cannot be started is reported once instead of several times
 - The status bar no longer announces each stream command as it is sent, which hid more useful messages
+- **Crackling stream audio** - sound plays without interruptions when packets arrive unevenly, as they do over Wi-Fi on a Mac, where they pause for up to an eighth of a second about twice a second; r64u keeps about 150 ms of sound in reserve, steers its playback speed imperceptibly to hold that reserve, and fades out and in if it ever runs out, so sound follows the action a little later than before
+- Lost audio packets are replaced by a short fade instead of shifting all later sound
+- Recordings declare the exact sample rate of the C64, so sound no longer drifts away from the picture in long ones
+- The streaming statistics show the audio in reserve in milliseconds, how often the sound was interrupted and how often playback skipped ahead; "Write Jitter" and "Dropped", which never showed anything but zero, are gone
 
 ### Changed
 - Streams are started and stopped through the device's REST API instead of TCP port 64, so r64u no longer needs that port; the device needs firmware whose REST API has the `/v1/streams` commands

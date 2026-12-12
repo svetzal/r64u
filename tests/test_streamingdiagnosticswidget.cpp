@@ -13,6 +13,7 @@
 
 #include "ui/streamingdiagnosticswidget.h"
 
+#include <QLabel>
 #include <QPushButton>
 #include <QtTest>
 
@@ -69,6 +70,19 @@ private slots:
         StreamingDiagnosticsWidget widget;
         auto *button = widget.findChild<QPushButton *>();
         QVERIFY(button != nullptr);
+    }
+
+    void testUpdate_showsAudioReserveAndUnderruns()
+    {
+        StreamingDiagnosticsWidget widget;
+        widget.setDisplayMode(StreamingDiagnosticsWidget::DisplayMode::Detailed);
+        DiagnosticsSnapshot snapshot;
+        snapshot.audioPlayout = {140, 3, 0};
+
+        widget.updateDiagnostics(snapshot);
+
+        QCOMPARE(widget.findChild<QLabel *>("audioBufferLabel")->text(), QString("140 / 150 ms"));
+        QCOMPARE(widget.findChild<QLabel *>("audioUnderrunsLabel")->text(), QString("3"));
     }
 
     void testClear_doesNotCrash()

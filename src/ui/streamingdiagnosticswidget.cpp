@@ -15,6 +15,15 @@
 #include <QPushButton>
 #include <QVBoxLayout>
 
+namespace {
+
+QString audioBufferText(int reserveMs)
+{
+    return QStringLiteral("%1 / %2 ms").arg(reserveMs).arg(audiostream::PlayoutBuffer::TargetMs);
+}
+
+}  // namespace
+
 StreamingDiagnosticsWidget::StreamingDiagnosticsWidget(QWidget *parent) : QWidget(parent)
 {
     setupUi();
@@ -148,12 +157,15 @@ void StreamingDiagnosticsWidget::setupUi()
     metricsLayout->addWidget(audioLossLabel_, 2, 3);
 
     metricsLayout->addWidget(new QLabel(tr("Buffer:")), 3, 2);
-    audioBufferLabel_ = new QLabel("0 / 0");
+    audioBufferLabel_ = new QLabel(audioBufferText(0));
+    audioBufferLabel_->setObjectName("audioBufferLabel");
     audioBufferLabel_->setStyleSheet("font-family: monospace;");
     metricsLayout->addWidget(audioBufferLabel_, 3, 3);
 
     metricsLayout->addWidget(new QLabel(tr("Underruns:")), 4, 2);
     audioUnderrunsLabel_ = new QLabel("0");
+    audioUnderrunsLabel_->setObjectName("audioUnderrunsLabel");
+    audioUnderrunsLabel_->setToolTip(tr("Times that the sound was interrupted"));
     audioUnderrunsLabel_->setStyleSheet("font-family: monospace;");
     metricsLayout->addWidget(audioUnderrunsLabel_, 4, 3);
 
@@ -162,15 +174,11 @@ void StreamingDiagnosticsWidget::setupUi()
     audioJitterLabel_->setStyleSheet("font-family: monospace;");
     metricsLayout->addWidget(audioJitterLabel_, 5, 3);
 
-    metricsLayout->addWidget(new QLabel(tr("Write Jitter:")), 6, 2);
-    audioWriteJitterLabel_ = new QLabel("0.0 ms");
-    audioWriteJitterLabel_->setStyleSheet("font-family: monospace;");
-    metricsLayout->addWidget(audioWriteJitterLabel_, 6, 3);
-
-    metricsLayout->addWidget(new QLabel(tr("Dropped:")), 7, 2);
-    audioDroppedLabel_ = new QLabel("0 B");
-    audioDroppedLabel_->setStyleSheet("font-family: monospace;");
-    metricsLayout->addWidget(audioDroppedLabel_, 7, 3);
+    metricsLayout->addWidget(new QLabel(tr("Skips:")), 6, 2);
+    audioSkipsLabel_ = new QLabel("0");
+    audioSkipsLabel_->setStyleSheet("font-family: monospace;");
+    audioSkipsLabel_->setToolTip(tr("Times that playback skipped ahead to catch up"));
+    metricsLayout->addWidget(audioSkipsLabel_, 6, 3);
 
     detailedLayout->addLayout(metricsLayout);
 
@@ -231,11 +239,10 @@ void StreamingDiagnosticsWidget::clear()
 
     audioPacketsLabel_->setText("0");
     audioLossLabel_->setText("0.00%");
-    audioBufferLabel_->setText("0 / 0");
+    audioBufferLabel_->setText(audioBufferText(0));
     audioUnderrunsLabel_->setText("0");
     audioJitterLabel_->setText("0.0 ms");
-    audioWriteJitterLabel_->setText("0.0 ms");
-    audioDroppedLabel_->setText("0 B");
+    audioSkipsLabel_->setText("0");
 
     qualityLabel_->setText(tr("Quality: --"));
     uptimeLabel_->setText(tr("Uptime: 0:00"));
@@ -290,14 +297,12 @@ void StreamingDiagnosticsWidget::updateDetailedDisplay(const DiagnosticsSnapshot
     // Audio network metrics
     audioPacketsLabel_->setText(QString::number(snapshot.audioPacketsReceived));
     audioLossLabel_->setText(QString("%1%").arg(snapshot.audioPacketLossPercent, 0, 'f', 2));
-    audioBufferLabel_->setText(
-        QString("%1 / %2").arg(snapshot.audioBufferLevel).arg(snapshot.audioBufferTarget));
-    audioUnderrunsLabel_->setText(QString::number(snapshot.audioBufferUnderruns));
+    audioBufferLabel_->setText(audioBufferText(snapshot.audioPlayout.reserveMs));
+    audioUnderrunsLabel_->setText(QString::number(snapshot.audioPlayout.underruns));
     audioJitterLabel_->setText(QString("%1 ms").arg(snapshot.audioPacketJitterMs, 0, 'f', 1));
 
     // Audio playback metrics
-    audioWriteJitterLabel_->setText(QString("%1 ms").arg(snapshot.audioWriteJitterMs, 0, 'f', 1));
-    audioDroppedLabel_->setText(formatBytes(snapshot.audioSamplesDropped));
+    audioSkipsLabel_->setText(QString::number(snapshot.audioPlayout.trims));
 
     // Color code values based on thresholds
     const themecore::Tokens tokens = themecore::currentTokens();
@@ -362,19 +367,4 @@ void StreamingDiagnosticsWidget::updateQualityIndicator(QualityLevel level)
     }
     qualityDot_->setStyleSheet(
         QStringLiteral("background-color: %1; border-radius: 5px;").arg(color.name()));
-}
-
-QString StreamingDiagnosticsWidget::formatBytes(quint64 bytes)
-{
-    constexpr quint64 KB = 1024;
-    constexpr quint64 MB = static_cast<quint64>(1024) * 1024;
-
-    if (bytes < KB) {
-        return QString("%1 B").arg(bytes);
-    }
-    if (bytes < MB) {
-        return QString("%1 KB").arg(static_cast<double>(bytes) / static_cast<double>(KB), 0, 'f',
-                                    1);
-    }
-    return QString("%1 MB").arg(static_cast<double>(bytes) / static_cast<double>(MB), 0, 'f', 1);
 }

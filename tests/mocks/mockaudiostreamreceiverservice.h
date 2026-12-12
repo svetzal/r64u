@@ -11,7 +11,7 @@
 /**
  * @brief Mock implementation of IAudioStreamReceiverService for testing.
  *
- * Records bind/close/setAudioFormat calls. bindResult_ controls bind() result.
+ * Records bind/close calls. bindResult_ controls bind() result.
  */
 class MockAudioStreamReceiverService : public IAudioStreamReceiverService
 {
@@ -34,12 +34,6 @@ public:
 
     [[nodiscard]] bool isActive() const override { return isActive_; }
 
-    void setAudioFormat(AudioFormat format) override
-    {
-        setAudioFormatCalled_++;
-        lastAudioFormat_ = format;
-    }
-
     /// @name Mock control methods
     /// @{
     void mockSetBindResult(bool result) { bindResult_ = result; }
@@ -47,8 +41,6 @@ public:
 
     [[nodiscard]] int mockBindCallCount() const { return bindCalled_; }
     [[nodiscard]] int mockCloseCallCount() const { return closeCalled_; }
-    [[nodiscard]] int mockSetAudioFormatCallCount() const { return setAudioFormatCalled_; }
-    [[nodiscard]] AudioFormat mockLastAudioFormat() const { return lastAudioFormat_; }
     /// @}
 
 private:
@@ -56,8 +48,6 @@ private:
     bool isActive_ = false;
     int bindCalled_ = 0;
     int closeCalled_ = 0;
-    int setAudioFormatCalled_ = 0;
-    AudioFormat lastAudioFormat_ = AudioFormat::Unknown;
 };
 
 #endif  // MOCKAUDIOSTREAMRECEIVERSERVICE_H

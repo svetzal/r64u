@@ -10,6 +10,7 @@
 #include "vic2frameconverter.h"
 #include "videostreamreceiverservice.h"
 
+#include "core/audiostreamcore.h"
 #include "utils/logging.h"
 
 #include <QBuffer>
@@ -18,6 +19,8 @@
 #include <QMutexLocker>
 #include <QSettings>
 #include <QStandardPaths>
+
+#include <cmath>
 
 VideoRecordingService::VideoRecordingService(QObject *parent) : IErrorEmitter(parent) {}
 
@@ -57,6 +60,10 @@ void VideoRecordingService::onRawFrameReady(const QByteArray &frameData, quint16
     Q_UNUSED(frameNumber)
     if (!recording_) {
         return;
+    }
+    if (format != IVideoStreamReceiverService::VideoFormat::Unknown) {
+        const bool isNtsc = format == IVideoStreamReceiverService::VideoFormat::NTSC;
+        audioSampleRate_ = static_cast<int>(std::lround(audiostream::sampleRateForFormat(isNtsc)));
     }
     addFrame(Vic2::convertFrame(frameData, format));
 }
@@ -100,6 +107,7 @@ bool VideoRecordingService::startRecording(const QString &filePath)
     lastFrameTime_ = startTime_;
     chunkIndex_.clear();
     audioSampleCount_ = 0;
+    audioSampleRate_ = avi::AudioSampleRate;
 
     // Write placeholder AVI header (will be updated when finalizing)
     writeAviHeader();
@@ -259,6 +267,7 @@ void VideoRecordingService::finalizeAvi()
     params.frameCount = frameCount_;
     params.fps = fps;
     params.audioSampleCount = audioSampleCount_;
+    params.audioSampleRate = audioSampleRate_;
 
     QByteArray finalHeader = avi::buildFinalizedHeader(params);
     file_.seek(0);

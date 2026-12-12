@@ -65,10 +65,6 @@ void StreamingDiagnosticsService::attachAudioReceiver(AudioStreamReceiverService
     if (audioReceiver_) {
         connect(audioReceiver_, &AudioStreamReceiverService::statsUpdated, this,
                 &StreamingDiagnosticsService::onAudioStatsUpdated);
-        connect(audioReceiver_, &AudioStreamReceiverService::bufferUnderrun, this,
-                &StreamingDiagnosticsService::onAudioBufferUnderrun);
-
-        audioBufferTarget_ = audioReceiver_->jitterBufferSize();
     }
 }
 
@@ -115,9 +111,6 @@ DiagnosticsSnapshot StreamingDiagnosticsService::currentSnapshot() const
     // Audio metrics
     snapshot.audioPacketsReceived = audioPacketsReceived_;
     snapshot.audioPacketsLost = audioPacketsLost_;
-    snapshot.audioBufferLevel = audioBufferLevel_;
-    snapshot.audioBufferTarget = audioBufferTarget_;
-    snapshot.audioBufferUnderruns = audioBufferUnderruns_;
     snapshot.audioSampleDiscontinuities = audioSampleDiscontinuities_;
 
     if (audioPacketsReceived_ + audioPacketsLost_ > 0) {
@@ -129,10 +122,9 @@ DiagnosticsSnapshot StreamingDiagnosticsService::currentSnapshot() const
     snapshot.audioPacketJitterMs = audioPacketIntervalStats_.stddev() / 1000.0;
 
     // Audio playback metrics
-    snapshot.audioSamplesWritten = audioSamplesWritten_;
-    snapshot.audioSamplesDropped = audioSamplesDropped_;
-    snapshot.audioWriteJitterMs = audioWriteIntervalStats_.stddev() / 1000.0;
-    snapshot.audioPlaybackUnderruns = audioPlaybackUnderruns_;
+    if (audioPlayoutSource_) {
+        snapshot.audioPlayout = audioPlayoutSource_();
+    }
 
     // Overall quality
     snapshot.overallQuality = calculateQualityLevel();
@@ -161,18 +153,9 @@ void StreamingDiagnosticsService::reset()
 
     audioPacketsReceived_ = 0;
     audioPacketsLost_ = 0;
-    audioBufferUnderruns_ = 0;
     audioSampleDiscontinuities_ = 0;
-    audioBufferLevel_ = 0;
     lastAudioPacketTimeUs_ = 0;
     audioPacketIntervalStats_.clear();
-
-    // Audio playback stats
-    audioSamplesWritten_ = 0;
-    audioSamplesDropped_ = 0;
-    audioPlaybackUnderruns_ = 0;
-    lastAudioWriteTimeUs_ = 0;
-    audioWriteIntervalStats_.clear();
 
     uptimeTimer_.restart();
 }
@@ -201,8 +184,6 @@ AudioDiagnosticsCallback StreamingDiagnosticsService::audioCallback()
     AudioDiagnosticsCallback callback;
 
     callback.onPacketReceived = [this](qint64 arrivalTimeUs) { handleAudioPacket(arrivalTimeUs); };
-
-    callback.onBufferUnderrun = [this]() { handleAudioBufferUnderrun(); };
 
     callback.onSampleDiscontinuity = [this](int gap) { handleAudioDiscontinuity(gap); };
 
@@ -265,8 +246,7 @@ void StreamingDiagnosticsService::onVideoStatsUpdated(quint64 packetsReceived,
     videoPacketsLost_ = packetsLost;
 }
 
-void StreamingDiagnosticsService::onAudioStatsUpdated(quint64 packetsReceived, quint64 packetsLost,
-                                                      int bufferLevel)
+void StreamingDiagnosticsService::onAudioStatsUpdated(quint64 packetsReceived, quint64 packetsLost)
 {
     if (!enabled_) {
         return;
@@ -274,14 +254,6 @@ void StreamingDiagnosticsService::onAudioStatsUpdated(quint64 packetsReceived, q
 
     audioPacketsReceived_ = packetsReceived;
     audioPacketsLost_ = packetsLost;
-    audioBufferLevel_ = bufferLevel;
-}
-
-void StreamingDiagnosticsService::onAudioBufferUnderrun()
-{
-    if (enabled_) {
-        audioBufferUnderruns_++;
-    }
 }
 
 QualityLevel StreamingDiagnosticsService::calculateQualityLevel() const
@@ -398,13 +370,6 @@ void StreamingDiagnosticsService::handleAudioPacket(qint64 arrivalTimeUs)
     lastAudioPacketTimeUs_ = arrivalTimeUs;
 }
 
-void StreamingDiagnosticsService::handleAudioBufferUnderrun()
-{
-    if (enabled_) {
-        audioBufferUnderruns_++;
-    }
-}
-
 void StreamingDiagnosticsService::handleAudioDiscontinuity(int gap)
 {
     Q_UNUSED(gap)
@@ -413,18 +378,10 @@ void StreamingDiagnosticsService::handleAudioDiscontinuity(int gap)
     }
 }
 
-AudioPlaybackDiagnosticsCallback StreamingDiagnosticsService::audioPlaybackCallback()
+void StreamingDiagnosticsService::setAudioPlayoutSource(
+    std::function<audiostream::PlayoutBuffer::Stats()> source)
 {
-    AudioPlaybackDiagnosticsCallback callback;
-
-    callback.onSamplesWritten = [this](qint64 writeTimeUs, qint64 bytesWritten,
-                                       qint64 bytesDropped) {
-        handleAudioSamplesWritten(writeTimeUs, bytesWritten, bytesDropped);
-    };
-
-    callback.onPlaybackUnderrun = [this]() { handleAudioPlaybackUnderrun(); };
-
-    return callback;
+    audioPlayoutSource_ = std::move(source);
 }
 
 VideoDisplayDiagnosticsCallback StreamingDiagnosticsService::videoDisplayCallback()
@@ -442,30 +399,6 @@ VideoDisplayDiagnosticsCallback StreamingDiagnosticsService::videoDisplayCallbac
     };
 
     return callback;
-}
-
-void StreamingDiagnosticsService::handleAudioSamplesWritten(qint64 writeTimeUs, qint64 bytesWritten,
-                                                            qint64 bytesDropped)
-{
-    if (!enabled_) {
-        return;
-    }
-
-    audioSamplesWritten_ += static_cast<quint64>(bytesWritten);
-    audioSamplesDropped_ += static_cast<quint64>(bytesDropped);
-
-    if (lastAudioWriteTimeUs_ > 0) {
-        qint64 interval = writeTimeUs - lastAudioWriteTimeUs_;
-        audioWriteIntervalStats_.addSample(static_cast<double>(interval));
-    }
-    lastAudioWriteTimeUs_ = writeTimeUs;
-}
-
-void StreamingDiagnosticsService::handleAudioPlaybackUnderrun()
-{
-    if (enabled_) {
-        audioPlaybackUnderruns_++;
-    }
 }
 
 void StreamingDiagnosticsService::handleVideoFrameDisplayed(qint64 displayTimeUs)

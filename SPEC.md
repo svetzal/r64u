@@ -174,7 +174,7 @@ Live video and audio streaming from the C64U device.
 **Features:**
 - ✅ Live VIC-II video display (4-bit indexed color)
 - ✅ PAL (384×272) and NTSC (384×240) format support
-- ✅ Audio streaming with jitter buffer
+- ✅ Audio streaming with a reserve that hides network pauses
 - ✅ Keyboard input forwarding (PETSCII via REST API)
 - ✅ Start/stop stream controls
 
@@ -334,7 +334,10 @@ Live video and audio streaming from the C64U device.
 **Audio Streaming:**
 - ✅ Receive UDP audio stream on port 21001
 - ✅ 16-bit stereo samples at ~48kHz (PAL: 47982.887 Hz, NTSC: 47940.341 Hz)
-- ✅ Jitter buffer for smooth playback
+- ✅ Packets put back in order, and lost ones replaced by a short fade
+- ✅ Reserve of about 150 ms that hides pauses in arrivals, plus 80 ms in the audio output
+- ✅ Resampling from the C64's rate to that of the audio output, with a speed correction of at most 0.5% that holds the reserve at its target
+- ✅ Fade out, refill and fade in when the reserve runs out
 - ✅ Qt Multimedia audio output
 
 **Stream Control:**

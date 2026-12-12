@@ -10,12 +10,42 @@
 #include <QAudioDevice>
 #include <QMediaDevices>
 
-AudioPlaybackService::AudioPlaybackService(QObject *parent) : IAudioPlaybackService(parent)
+namespace {
+
+/**
+ * @brief Presents a PlayoutBuffer to QAudioSink as an endless source of audio.
+ *
+ * The sink asks again only while a device has data to give, so this one always has:
+ * the buffer delivers silence when it has no audio. The sink therefore keeps
+ * running, and the fades around an interruption stay under control of the buffer.
+ */
+class PlayoutDevice : public QIODevice
 {
-    // Initialize audio format
-    audioFormat_.setSampleRate(sampleRate_);
-    audioFormat_.setChannelCount(Channels);
-    audioFormat_.setSampleFormat(QAudioFormat::Int16);
+public:
+    explicit PlayoutDevice(audiostream::PlayoutBuffer &buffer) : buffer_(buffer)
+    {
+        // Unbuffered, or QIODevice itself would read ahead and add delay
+        open(QIODevice::ReadOnly | QIODevice::Unbuffered);
+    }
+
+    [[nodiscard]] bool isSequential() const override { return true; }
+    [[nodiscard]] qint64 bytesAvailable() const override { return PlentyOfBytes; }
+
+protected:
+    qint64 readData(char *data, qint64 maxSize) override { return buffer_.read(data, maxSize); }
+    qint64 writeData(const char * /*data*/, qint64 /*maxSize*/) override { return -1; }
+
+private:
+    static constexpr qint64 PlentyOfBytes = 1024LL * 1024;
+
+    audiostream::PlayoutBuffer &buffer_;
+};
+
+}  // namespace
+
+AudioPlaybackService::AudioPlaybackService(QObject *parent)
+    : IAudioPlaybackService(parent), playoutDevice_(std::make_unique<PlayoutDevice>(playout_))
+{
 }
 
 AudioPlaybackService::~AudioPlaybackService()
@@ -35,24 +65,15 @@ bool AudioPlaybackService::start()
         return true;
     }
 
-    createAudioSink();
+    playout_.reset();
+    sinkUnderruns_ = 0;
 
-    if (!audioSink_) {
-        qCWarning(LogStreaming) << "AudioPlaybackService: failed to create audio output";
+    const QString failure = openSink();
+    if (!failure.isEmpty()) {
+        releaseSink();
+        qCWarning(LogStreaming) << "AudioPlaybackService:" << failure;
         emit errorReported(ErrorCategory::System, ErrorSeverity::Warning, tr("Streaming Error"),
-                           tr("Failed to create audio output"));
-        return false;
-    }
-
-    // Start the audio output
-    audioDevice_ = audioSink_->start();
-    if (!audioDevice_) {
-        const QString msg =
-            QString("Failed to start audio output: error code %1").arg(audioSink_->error());
-        qCWarning(LogStreaming) << "AudioPlaybackService:" << msg;
-        emit errorReported(ErrorCategory::System, ErrorSeverity::Warning, tr("Streaming Error"),
-                           msg);
-        audioSink_.reset();
+                           failure);
         return false;
     }
 
@@ -77,25 +98,12 @@ void AudioPlaybackService::releaseSink()
         audioSink_->stop();
         audioSink_.reset();
     }
-    audioDevice_ = nullptr;
     isPlaying_ = false;
 }
 
-void AudioPlaybackService::setSampleRate(int rate)
+void AudioPlaybackService::setSourceRate(double hz)
 {
-    if (rate != sampleRate_) {
-        bool wasPlaying = isPlaying_;
-        if (wasPlaying) {
-            stop();
-        }
-
-        sampleRate_ = rate;
-        audioFormat_.setSampleRate(rate);
-
-        if (wasPlaying) {
-            start();
-        }
-    }
+    playout_.setSourceRate(hz);
 }
 
 void AudioPlaybackService::setVolume(qreal volume)
@@ -114,46 +122,33 @@ qreal AudioPlaybackService::volume() const
     return volume_;
 }
 
-void AudioPlaybackService::setDiagnosticsCallback(const DiagnosticsCallback &callback)
+audiostream::PlayoutBuffer::Stats AudioPlaybackService::stats() const
 {
-    diagnosticsCallback_ = callback;
-    if (callback.onSamplesWritten || callback.onPlaybackUnderrun) {
-        diagnosticsTimer_.start();
-    }
+    auto stats = playout_.stats();
+    stats.underruns += sinkUnderruns_;
+    return stats;
 }
 
 void AudioPlaybackService::writeSamples(const QByteArray &samples, int /*sampleCount*/)
 {
-    QMutexLocker locker(&writeMutex_);
-
-    if (!isPlaying_ || !audioDevice_) {
-        qCDebug(LogStreaming) << "writeSamples dropped: not playing or no audio device";
+    if (!isPlaying_) {
+        qCDebug(LogStreaming) << "writeSamples dropped: not playing";
         return;
     }
-
-    // Write samples directly to audio device
-    qint64 written = audioDevice_->write(samples);
-    qint64 dropped = samples.size() - written;
-
-    // Report to diagnostics
-    if (diagnosticsCallback_.onSamplesWritten && diagnosticsTimer_.isValid()) {
-        qint64 timeUs = diagnosticsTimer_.nsecsElapsed() / 1000;
-        diagnosticsCallback_.onSamplesWritten(timeUs, written, dropped);
-    }
+    playout_.write(samples);
 }
 
 void AudioPlaybackService::onStateChanged(QAudio::State state)
 {
     switch (state) {
     case QAudio::IdleState:
-        // No more data available - buffer underrun
-        emit bufferUnderrun();
-        if (diagnosticsCallback_.onPlaybackUnderrun) {
-            diagnosticsCallback_.onPlaybackUnderrun();
+        // The playout buffer never runs dry, so this thread was too busy to serve the sink
+        if (playout_.isPlaying()) {
+            ++sinkUnderruns_;
         }
         break;
     case QAudio::StoppedState:
-        if (audioSink_ && audioSink_->error() != QAudio::NoError) {
+        if (isPlaying_ && audioSink_ && audioSink_->error() != QAudio::NoError) {
             const QString msg = QString("Audio error: %1").arg(audioSink_->error());
             qCWarning(LogStreaming) << "AudioPlaybackService:" << msg;
             emit errorReported(ErrorCategory::System, ErrorSeverity::Warning, tr("Streaming Error"),
@@ -165,40 +160,50 @@ void AudioPlaybackService::onStateChanged(QAudio::State state)
     }
 }
 
-void AudioPlaybackService::createAudioSink()
+std::optional<QAudioFormat>
+AudioPlaybackService::chooseFormat(int preferredRate,
+                                   const std::function<bool(const QAudioFormat &)> &isSupported)
 {
-    // Get default audio output device
-    QAudioDevice outputDevice = QMediaDevices::defaultAudioOutput();
-
-    if (outputDevice.isNull()) {
-        qCWarning(LogStreaming) << "AudioPlaybackService: no audio output device available";
-        emit errorReported(ErrorCategory::System, ErrorSeverity::Warning, tr("Streaming Error"),
-                           tr("No audio output device available"));
-        return;
-    }
-
-    // Check if format is supported, otherwise use nearest format
-    if (!outputDevice.isFormatSupported(audioFormat_)) {
-        // Try to find a compatible format
-        // Most devices support 48000 Hz stereo 16-bit
-        QAudioFormat preferredFormat;
-        preferredFormat.setSampleRate(48000);
-        preferredFormat.setChannelCount(2);
-        preferredFormat.setSampleFormat(QAudioFormat::Int16);
-
-        if (outputDevice.isFormatSupported(preferredFormat)) {
-            audioFormat_ = preferredFormat;
+    for (const int channels : {2, 1}) {
+        for (const int rate : {DefaultSampleRate, preferredRate}) {
+            QAudioFormat format;
+            format.setSampleFormat(QAudioFormat::Int16);
+            format.setChannelCount(channels);
+            format.setSampleRate(rate);
+            if (format.isValid() && isSupported(format)) {
+                return format;
+            }
         }
-        // If still not supported, QAudioSink will try its best
+    }
+    return std::nullopt;
+}
+
+QString AudioPlaybackService::openSink()
+{
+    const QAudioDevice output = QMediaDevices::defaultAudioOutput();
+    if (output.isNull()) {
+        return tr("No audio output device available");
     }
 
-    audioSink_ = std::make_unique<QAudioSink>(outputDevice, audioFormat_);
+    const auto format = chooseFormat(
+        output.preferredFormat().sampleRate(),
+        [&output](const QAudioFormat &candidate) { return output.isFormatSupported(candidate); });
+    if (!format) {
+        return tr("The audio output %1 does not support 16-bit audio").arg(output.description());
+    }
+    playout_.setSinkFormat(format->sampleRate(), format->channelCount());
+
+    audioSink_ = std::make_unique<QAudioSink>(output, *format);
     audioSink_->setVolume(volume_);
-
-    // Set reasonable buffer size (about 50ms of audio for low latency)
-    int bufferSize = sampleRate_ * BytesPerFrame / 20;  // 50ms
-    audioSink_->setBufferSize(bufferSize);
-
+    audioSink_->setBufferSize(format->bytesForDuration(SinkBufferMs * 1000LL));
     connect(audioSink_.get(), &QAudioSink::stateChanged, this,
             &AudioPlaybackService::onStateChanged);
+
+    audioSink_->start(playoutDevice_.get());
+    if (audioSink_->error() != QAudio::NoError || audioSink_->state() == QAudio::StoppedState) {
+        return tr("Failed to start audio output: error code %1").arg(audioSink_->error());
+    }
+    qCDebug(LogStreaming) << "Audio output" << *format << "with a buffer of"
+                          << format->durationForBytes(audioSink_->bufferSize()) / 1000 << "ms";
+    return {};
 }

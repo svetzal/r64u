@@ -33,9 +33,15 @@ public:
      */
     [[nodiscard]] virtual bool isPlaying() const = 0;
 
+    /**
+     * @brief Sets the rate at which the C64 produces samples.
+     * @param hz The rate, which depends on the video standard. It outlasts stop().
+     */
+    virtual void setSourceRate(double hz) = 0;
+
 public slots:
     /**
-     * @brief Writes audio samples for playback.
+     * @brief Adds audio samples for playback, at any time and in any amount.
      * @param samples Interleaved stereo samples (16-bit signed, little-endian).
      * @param sampleCount Number of stereo sample pairs.
      */

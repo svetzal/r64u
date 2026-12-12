@@ -20,6 +20,7 @@
 #include "streamingdiagnosticsservice.h"
 #include "videostreamreceiverservice.h"
 
+#include "core/audiostreamcore.h"
 #include "core/streamadvicecore.h"
 #include "utils/logging.h"
 
@@ -106,9 +107,9 @@ StreamingService *StreamingService::createDefault(DeviceConnectionManager *conne
          videoCallback.onFrameCompleted, videoCallback.onOutOfOrderPacket});
 
     auto audioCallback = diagnostics->audioCallback();
-    audioReceiver->setDiagnosticsCallback({audioCallback.onPacketReceived,
-                                           audioCallback.onBufferUnderrun,
-                                           audioCallback.onSampleDiscontinuity});
+    audioReceiver->setDiagnosticsCallback(
+        {audioCallback.onPacketReceived, audioCallback.onSampleDiscontinuity});
+    diagnostics->setAudioPlayoutSource([audioPlayback]() { return audioPlayback->stats(); });
 
     return manager;
 }
@@ -324,10 +325,10 @@ void StreamingService::onVideoFormatDetected(int format)
     auto videoFormat = static_cast<IVideoStreamReceiverService::VideoFormat>(format);
     switch (videoFormat) {
     case IVideoStreamReceiverService::VideoFormat::PAL:
-        audioReceiver_->setAudioFormat(IAudioStreamReceiverService::AudioFormat::PAL);
+        audioPlayback_->setSourceRate(audiostream::PalSampleRate);
         break;
     case IVideoStreamReceiverService::VideoFormat::NTSC:
-        audioReceiver_->setAudioFormat(IAudioStreamReceiverService::AudioFormat::NTSC);
+        audioPlayback_->setSourceRate(audiostream::NtscSampleRate);
         break;
     default:
         break;

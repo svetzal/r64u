@@ -6,21 +6,12 @@
 
 /**
  * @brief Abstract interface for receiving C64 Ultimate audio stream packets.
- *
- * The AudioFormat enum is defined here so that both the interface and its
- * implementations use a consistent type.
  */
 class IAudioStreamReceiverService : public QObject
 {
     Q_OBJECT
 
 public:
-    /**
-     * @brief Audio format enumeration.
-     */
-    enum class AudioFormat { Unknown, PAL, NTSC };
-    Q_ENUM(AudioFormat)
-
     explicit IAudioStreamReceiverService(QObject *parent = nullptr) : QObject(parent) {}
     ~IAudioStreamReceiverService() override = default;
 
@@ -41,16 +32,14 @@ public:
      */
     [[nodiscard]] virtual bool isActive() const = 0;
 
-    /**
-     * @brief Sets the audio format (for sample rate selection).
-     * @param format The audio format (PAL or NTSC).
-     */
-    virtual void setAudioFormat(AudioFormat format) = 0;
-
 signals:
     /**
-     * @brief Emitted when audio samples are ready for playback.
-     * @param samples Interleaved stereo samples.
+     * @brief Emitted as audio arrives.
+     *
+     * The audio is continuous and in order, at the sample rate of the C64. Its
+     * timing is that of the network: pauses are followed by bursts.
+     *
+     * @param samples Interleaved stereo samples (16-bit signed, little-endian).
      * @param sampleCount Number of stereo sample pairs.
      */
     void samplesReady(const QByteArray &samples, int sampleCount);

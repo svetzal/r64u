@@ -4,30 +4,25 @@
 #include "iaudiostreamreceiverservice.h"
 #include "udpstreamsocket.h"
 
+#include "core/audiopacketsequencer.h"
 #include "core/audiostreamcore.h"
 
 #include <QByteArray>
 #include <QElapsedTimer>
-#include <QMutex>
 #include <QObject>
-#include <QQueue>
-#include <QTimer>
 
 #include <functional>
 
 /**
  * @brief UDP receiver for C64 Ultimate audio stream packets.
  *
- * This class manages UDP packet reception on the audio port (default 21001)
- * and provides audio samples through a jitter buffer to smooth network timing.
+ * This class manages UDP packet reception on the audio port (default 21001) and
+ * passes the audio on as it arrives: in order, and with lost packets filled in.
+ * It does not smooth the timing of arrivals; AudioPlaybackService does that.
  *
  * Audio packet format (770 bytes total):
  * - Header (2 bytes): sequence number (16-bit little-endian)
  * - Payload (768 bytes): 192 stereo samples (16-bit signed, little-endian)
- *
- * Sample rates:
- * - PAL: 47,982.887 Hz
- * - NTSC: 47,940.341 Hz
  *
  * @par Example usage:
  * @code
@@ -48,17 +43,11 @@ class AudioStreamReceiverService : public IAudioStreamReceiverService
 public:
     static constexpr quint16 DefaultPort = 21001;
 
-    using AudioFormat = IAudioStreamReceiverService::AudioFormat;
-
     static constexpr int PacketSize = audiostream::PacketSize;
     static constexpr int HeaderSize = audiostream::HeaderSize;
     static constexpr int PayloadSize = audiostream::PayloadSize;
     static constexpr int SamplesPerPacket = audiostream::SamplesPerPacket;
     static constexpr int BytesPerSample = audiostream::BytesPerSample;
-    static constexpr double PalSampleRate = audiostream::PalSampleRate;
-    static constexpr double NtscSampleRate = audiostream::NtscSampleRate;
-
-    static constexpr int DefaultJitterBufferSize = 10;
 
     explicit AudioStreamReceiverService(QObject *parent = nullptr);
     ~AudioStreamReceiverService() override;
@@ -71,25 +60,11 @@ public:
     [[nodiscard]] quint16 port() const;
 
     /**
-     * @brief Sets the jitter buffer size.
-     * @param packets Number of packets to buffer (default: 10).
-     */
-    void setJitterBufferSize(int packets);
-
-    [[nodiscard]] int jitterBufferSize() const { return jitterBufferSize_; }
-    [[nodiscard]] int bufferedPackets() const;
-
-    void setAudioFormat(AudioFormat format) override;
-    [[nodiscard]] AudioFormat audioFormat() const { return audioFormat_; }
-    [[nodiscard]] double sampleRate() const;
-
-    /**
      * @brief Callback interface for diagnostics timing data.
      */
     struct DiagnosticsCallback
     {
         std::function<void(qint64 arrivalTimeUs)> onPacketReceived;
-        std::function<void()> onBufferUnderrun;
         std::function<void(int gap)> onSampleDiscontinuity;
     };
 
@@ -107,50 +82,19 @@ signals:
     /**
      * @brief Emitted periodically with reception statistics.
      * @param packetsReceived Total packets received.
-     * @param packetsLost Estimated packets lost (from sequence number gaps).
-     * @param bufferLevel Current jitter buffer level.
+     * @param packetsLost Packets that never arrived.
      */
-    void statsUpdated(quint64 packetsReceived, quint64 packetsLost, int bufferLevel);
-
-    void bufferUnderrun();
-
-private slots:
-    void onFlushTimer();
+    void statsUpdated(quint64 packetsReceived, quint64 packetsLost);
 
 private:
-    struct AudioPacket
-    {
-        quint16 sequenceNumber;
-        QByteArray samples;
-    };
-
     void processPacket(const QByteArray &packet);
-    void flushBuffer();
 
-    void startFlushTimer();
-    void stopFlushTimer();
-    [[nodiscard]] int calculateFlushIntervalUs() const;
-
-    // Network
     UdpStreamSocket *streamSocket_ = nullptr;
-
-    // Jitter buffer
-    QQueue<AudioPacket> jitterBuffer_;
-    int jitterBufferSize_ = DefaultJitterBufferSize;
-    mutable QMutex bufferMutex_;
-    bool bufferPrimed_ = false;
-
-    // Flush timer for steady playback timing
-    QTimer *flushTimer_ = nullptr;
-
-    // Format
-    AudioFormat audioFormat_ = AudioFormat::PAL;
+    audiostream::PacketSequencer sequencer_;
 
     // Statistics
     quint64 totalPacketsReceived_ = 0;
     quint64 totalPacketsLost_ = 0;
-    quint16 lastSequenceNumber_ = 0;
-    bool firstPacket_ = true;
 
     // Diagnostics
     DiagnosticsCallback diagnosticsCallback_;

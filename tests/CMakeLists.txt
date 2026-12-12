@@ -1299,6 +1299,7 @@ add_executable(test_streamingdiagnosticsservice
     ${CMAKE_SOURCE_DIR}/src/core/videostreamcore.cpp
     ${CMAKE_SOURCE_DIR}/src/services/iaudiostreamreceiverservice.cpp
     ${CMAKE_SOURCE_DIR}/src/services/audiostreamreceiverservice.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/audiopacketsequencer.cpp
     ${CMAKE_SOURCE_DIR}/src/core/audiostreamcore.cpp
 )
 
@@ -1431,8 +1432,10 @@ add_executable(test_streamingmanager
     ${CMAKE_SOURCE_DIR}/src/services/videostreamreceiverservice.cpp
     ${CMAKE_SOURCE_DIR}/src/core/videostreamcore.cpp
     ${CMAKE_SOURCE_DIR}/src/services/audiostreamreceiverservice.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/audiopacketsequencer.cpp
     ${CMAKE_SOURCE_DIR}/src/core/audiostreamcore.cpp
     ${CMAKE_SOURCE_DIR}/src/services/audioplaybackservice.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/audioplayoutbuffer.cpp
     ${CMAKE_SOURCE_DIR}/src/services/streamingdiagnosticsservice.cpp
     # Owning ViewPanel and its sibling services, for teardown tests
     ${CMAKE_SOURCE_DIR}/src/services/errorhandler.cpp
@@ -1510,6 +1513,51 @@ add_test(NAME AudioStreamCoreTest COMMAND test_audiostreamcore)
 if(BUILD_COVERAGE)
     add_coverage_target(audiostreamcore test_audiostreamcore)
     add_dependencies(coverage coverage_audiostreamcore)
+endif()
+
+# PacketSequencer tests - audio packet order and loss fill
+add_executable(test_audiopacketsequencer
+    test_audiopacketsequencer.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/audiopacketsequencer.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/audiostreamcore.cpp
+)
+
+target_include_directories(test_audiopacketsequencer PRIVATE
+    ${CMAKE_SOURCE_DIR}/src
+)
+
+target_link_libraries(test_audiopacketsequencer PRIVATE
+    Qt6::Core
+    Qt6::Test
+)
+
+add_test(NAME AudioPacketSequencerTest COMMAND test_audiopacketsequencer)
+
+if(BUILD_COVERAGE)
+    add_coverage_target(audiopacketsequencer test_audiopacketsequencer)
+    add_dependencies(coverage coverage_audiopacketsequencer)
+endif()
+
+# PlayoutBuffer tests - audio reserve and resampling, in simulated time
+add_executable(test_audioplayoutbuffer
+    test_audioplayoutbuffer.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/audioplayoutbuffer.cpp
+)
+
+target_include_directories(test_audioplayoutbuffer PRIVATE
+    ${CMAKE_SOURCE_DIR}/src
+)
+
+target_link_libraries(test_audioplayoutbuffer PRIVATE
+    Qt6::Core
+    Qt6::Test
+)
+
+add_test(NAME AudioPlayoutBufferTest COMMAND test_audioplayoutbuffer)
+
+if(BUILD_COVERAGE)
+    add_coverage_target(audioplayoutbuffer test_audioplayoutbuffer)
+    add_dependencies(coverage coverage_audioplayoutbuffer)
 endif()
 
 # VideoStreamCore tests - pure video packet parsing and format detection, no I/O dependencies
@@ -2105,12 +2153,13 @@ if(BUILD_COVERAGE)
     add_dependencies(coverage coverage_udpstreamsocket)
 endif()
 
-# AudioStreamReceiverService tests - UDP audio receiver with jitter buffer
+# AudioStreamReceiverService tests - UDP audio receiver
 add_executable(test_audiostreamreceiverservice
     test_audiostreamreceiverservice.cpp
     ${CMAKE_SOURCE_DIR}/src/services/iaudiostreamreceiverservice.cpp
     ${CMAKE_SOURCE_DIR}/src/services/udpstreamsocket.cpp
     ${CMAKE_SOURCE_DIR}/src/services/audiostreamreceiverservice.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/audiopacketsequencer.cpp
     ${CMAKE_SOURCE_DIR}/src/core/audiostreamcore.cpp
 )
 
@@ -2137,6 +2186,7 @@ add_executable(test_audioplaybackservice
     ${IERROREMITTER_SOURCES}
     ${CMAKE_SOURCE_DIR}/src/services/iaudioplaybackservice.cpp
     ${CMAKE_SOURCE_DIR}/src/services/audioplaybackservice.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/audioplayoutbuffer.cpp
     ${CMAKE_SOURCE_DIR}/src/utils/logging.cpp
 )
 
@@ -2167,6 +2217,7 @@ add_executable(test_videorecordingservice
     ${CMAKE_SOURCE_DIR}/src/services/ivideostreamreceiverservice.cpp
     ${CMAKE_SOURCE_DIR}/src/services/iaudiostreamreceiverservice.cpp
     ${CMAKE_SOURCE_DIR}/src/utils/logging.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/audiostreamcore.cpp
 )
 
 target_include_directories(test_videorecordingservice PRIVATE

@@ -150,6 +150,7 @@ private:
 
     // Audio tracking
     int audioSampleCount_ = 0;
+    int audioSampleRate_ = avi::AudioSampleRate;  ///< That of the C64 once its format is known
 };
 
 #endif  // VIDEORECORDINGSERVICE_H

@@ -51,45 +51,8 @@ struct PacketParseResult
 [[nodiscard]] std::optional<PacketParseResult> parsePacket(const QByteArray &packet);
 
 // ---------------------------------------------------------------------------
-// Sequence analysis
-// ---------------------------------------------------------------------------
-
-/**
- * @brief Result of analysing the gap between two sequence numbers.
- */
-struct SequenceAnalysis
-{
-    bool isDiscontinuity = false;  ///< True when a meaningful gap was detected
-    quint16 gap = 0;               ///< Number of missing packets (0 for sequential / wraparound)
-};
-
-/**
- * @brief Determines whether consecutive sequence numbers represent a discontinuity.
- *
- * The function handles normal wraparound (0xFFFF → 0) as non-discontinuous.
- * A gap > 1000 is treated as a counter reset and is NOT reported as a discontinuity.
- *
- * @param currentSeq  The sequence number of the packet just received.
- * @param lastSeq     The sequence number of the previously received packet.
- * @return SequenceAnalysis with isDiscontinuity=true when gap is 1–1000.
- */
-[[nodiscard]] SequenceAnalysis analyzeSequence(quint16 currentSeq, quint16 lastSeq);
-
-// ---------------------------------------------------------------------------
 // Timing
 // ---------------------------------------------------------------------------
-
-/**
- * @brief Calculates the flush interval in microseconds for the jitter buffer timer.
- *
- * Formula: (samplesPerPacket / sampleRate) × 1,000,000
- *
- * @param sampleRate      Sample rate in Hz (use PalSampleRate or NtscSampleRate).
- * @param samplesPerPacket Number of samples per packet (default: SamplesPerPacket).
- * @return Interval in microseconds (always ≥ 1).
- */
-[[nodiscard]] int calculateFlushIntervalUs(double sampleRate,
-                                           int samplesPerPacket = SamplesPerPacket);
 
 /**
  * @brief Returns the sample rate for a given video standard.

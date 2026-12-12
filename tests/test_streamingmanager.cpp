@@ -7,6 +7,7 @@
  * All streaming sub-services are injected as mocks.
  */
 
+#include "core/audiostreamcore.h"
 #include "mocks/mockaudioplaybackservice.h"
 #include "mocks/mockaudiostreamreceiverservice.h"
 #include "mocks/mockftpclient.h"
@@ -377,27 +378,25 @@ private slots:
     }
 
     // -----------------------------------------------------------------------
-    // Video format detection → audio format update
+    // Video format detection → sample rate of the C64
     // -----------------------------------------------------------------------
 
-    void testVideoFormatPAL_setsAudioFormatPAL()
+    void testVideoFormatPAL_setsPalSourceRate()
     {
         mockVideo_->mockEmitFormatDetected(IVideoStreamReceiverService::VideoFormat::PAL);
-        QCOMPARE(mockAudio_->mockSetAudioFormatCallCount(), 1);
-        QCOMPARE(mockAudio_->mockLastAudioFormat(), IAudioStreamReceiverService::AudioFormat::PAL);
+        QCOMPARE(mockPlayback_->mockSourceRate(), audiostream::PalSampleRate);
     }
 
-    void testVideoFormatNTSC_setsAudioFormatNTSC()
+    void testVideoFormatNTSC_setsNtscSourceRate()
     {
         mockVideo_->mockEmitFormatDetected(IVideoStreamReceiverService::VideoFormat::NTSC);
-        QCOMPARE(mockAudio_->mockSetAudioFormatCallCount(), 1);
-        QCOMPARE(mockAudio_->mockLastAudioFormat(), IAudioStreamReceiverService::AudioFormat::NTSC);
+        QCOMPARE(mockPlayback_->mockSourceRate(), audiostream::NtscSampleRate);
     }
 
-    void testVideoFormatUnknown_doesNotSetAudioFormat()
+    void testVideoFormatUnknown_keepsSourceRate()
     {
         mockVideo_->mockEmitFormatDetected(IVideoStreamReceiverService::VideoFormat::Unknown);
-        QCOMPARE(mockAudio_->mockSetAudioFormatCallCount(), 0);
+        QCOMPARE(mockPlayback_->mockSourceRate(), 0.0);
     }
 
     void testVideoFormatDetected_emitsVideoFormatDetectedSignal()

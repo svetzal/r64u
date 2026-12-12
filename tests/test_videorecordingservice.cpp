@@ -294,6 +294,39 @@ private slots:
         QCOMPARE(first12.mid(8, 4), QByteArray("AVI "));
     }
 
+    void testOutputFile_DeclaresTheSampleRateOfTheC64_data()
+    {
+        QTest::addColumn<IVideoStreamReceiverService::VideoFormat>("format");
+        QTest::addColumn<quint32>("rate");
+        QTest::newRow("PAL") << IVideoStreamReceiverService::VideoFormat::PAL << quint32(47983);
+        QTest::newRow("NTSC") << IVideoStreamReceiverService::VideoFormat::NTSC << quint32(47940);
+    }
+
+    void testOutputFile_DeclaresTheSampleRateOfTheC64()
+    {
+        QFETCH(IVideoStreamReceiverService::VideoFormat, format);
+        QFETCH(quint32, rate);
+        QTemporaryDir dir;
+        const QString path = dir.filePath("test.avi");
+
+        service_->startRecording(path);
+        const QByteArray rawFrame(384 / 2 * 272, '\0');
+        QVERIFY(QMetaObject::invokeMethod(service_, "onRawFrameReady", Q_ARG(QByteArray, rawFrame),
+                                          Q_ARG(quint16, quint16(1)),
+                                          Q_ARG(IVideoStreamReceiverService::VideoFormat, format)));
+        service_->addAudioSamples(makeSilence(), 192);
+        QVERIFY(service_->stopRecording());
+
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QByteArray header = file.read(1024);
+        const qsizetype audioHeader = header.indexOf("auds");
+        const qsizetype audioFormat = header.indexOf("strf", audioHeader);
+        QVERIFY(audioHeader > 0 && audioFormat > 0);
+        // WAVEFORMATEX after the 8-byte chunk header: tag, channels, samples per second
+        QCOMPARE(qFromLittleEndian<quint32>(header.constData() + audioFormat + 12), rate);
+    }
+
     // =========================================================
     // Destruction while recording
     // =========================================================

@@ -1,6 +1,7 @@
 #ifndef STREAMINGDIAGNOSTICSSERVICE_H
 #define STREAMINGDIAGNOSTICSSERVICE_H
 
+#include "core/audioplayoutbuffer.h"
 #include "utils/rollingstats.h"
 
 #include <QElapsedTimer>
@@ -10,7 +11,6 @@
 
 class VideoStreamReceiverService;
 class AudioStreamReceiverService;
-class AudioPlaybackService;
 class QTimer;
 
 /**
@@ -53,16 +53,10 @@ struct DiagnosticsSnapshot
     quint64 audioPacketsLost = 0;
     double audioPacketLossPercent = 0.0;
     double audioPacketJitterMs = 0.0;
-    int audioBufferLevel = 0;
-    int audioBufferTarget = 0;
-    quint64 audioBufferUnderruns = 0;
     quint64 audioSampleDiscontinuities = 0;
 
     // Audio playback metrics
-    quint64 audioSamplesWritten = 0;     ///< Bytes successfully written
-    quint64 audioSamplesDropped = 0;     ///< Bytes dropped due to full buffer
-    double audioWriteJitterMs = 0.0;     ///< stddev of inter-write times
-    quint64 audioPlaybackUnderruns = 0;  ///< Playback buffer underruns
+    audiostream::PlayoutBuffer::Stats audioPlayout;  ///< Reserve, underruns and trims
 
     // Timing
     qint64 uptimeMs = 0;  ///< Time since diagnostics started
@@ -85,18 +79,7 @@ struct VideoDiagnosticsCallback
 struct AudioDiagnosticsCallback
 {
     std::function<void(qint64 arrivalTimeUs)> onPacketReceived;
-    std::function<void()> onBufferUnderrun;
     std::function<void(int gap)> onSampleDiscontinuity;
-};
-
-/**
- * @brief Callback interface for audio playback timing data.
- */
-struct AudioPlaybackDiagnosticsCallback
-{
-    std::function<void(qint64 writeTimeUs, qint64 bytesWritten, qint64 bytesDropped)>
-        onSamplesWritten;
-    std::function<void()> onPlaybackUnderrun;
 };
 
 /**
@@ -207,10 +190,10 @@ public:
     [[nodiscard]] AudioDiagnosticsCallback audioCallback();
 
     /**
-     * @brief Returns the audio playback diagnostics callback.
-     * @return Callback structure for playback timing functions.
+     * @brief Sets where snapshots get the state of audio playback from.
+     * @param source Called for each snapshot. Whatever it uses must outlive this service.
      */
-    [[nodiscard]] AudioPlaybackDiagnosticsCallback audioPlaybackCallback();
+    void setAudioPlayoutSource(std::function<audiostream::PlayoutBuffer::Stats()> source);
 
     /**
      * @brief Returns the video display diagnostics callback.
@@ -242,8 +225,7 @@ signals:
 private slots:
     void onUpdateTimer();
     void onVideoStatsUpdated(quint64 packetsReceived, quint64 framesCompleted, quint64 packetsLost);
-    void onAudioStatsUpdated(quint64 packetsReceived, quint64 packetsLost, int bufferLevel);
-    void onAudioBufferUnderrun();
+    void onAudioStatsUpdated(quint64 packetsReceived, quint64 packetsLost);
 
 private:
     [[nodiscard]] QualityLevel calculateQualityLevel() const;
@@ -254,12 +236,9 @@ private:
     void handleVideoFrameComplete(quint16 frameNumber, qint64 endTimeUs, bool complete);
     void handleVideoOutOfOrder();
     void handleAudioPacket(qint64 arrivalTimeUs);
-    void handleAudioBufferUnderrun();
     void handleAudioDiscontinuity(int gap);
 
     // Playback callback handlers
-    void handleAudioSamplesWritten(qint64 writeTimeUs, qint64 bytesWritten, qint64 bytesDropped);
-    void handleAudioPlaybackUnderrun();
     void handleVideoFrameDisplayed(qint64 displayTimeUs);
     void handleVideoDisplayUnderrun();
     void handleVideoBufferLevelChanged(int bufferLevel);
@@ -289,19 +268,11 @@ private:
     // Audio statistics
     quint64 audioPacketsReceived_ = 0;
     quint64 audioPacketsLost_ = 0;
-    quint64 audioBufferUnderruns_ = 0;
     quint64 audioSampleDiscontinuities_ = 0;
-    int audioBufferLevel_ = 0;
-    int audioBufferTarget_ = 10;  // Default jitter buffer size
     qint64 lastAudioPacketTimeUs_ = 0;
     RollingStats audioPacketIntervalStats_{StatisticsWindowSize};
 
-    // Audio playback statistics
-    quint64 audioSamplesWritten_ = 0;
-    quint64 audioSamplesDropped_ = 0;
-    quint64 audioPlaybackUnderruns_ = 0;
-    qint64 lastAudioWriteTimeUs_ = 0;
-    RollingStats audioWriteIntervalStats_{StatisticsWindowSize};
+    std::function<audiostream::PlayoutBuffer::Stats()> audioPlayoutSource_;
 
     // Video display statistics
     int videoFrameBufferLevel_ = 0;

@@ -149,6 +149,7 @@ public:
     bool start() override { return true; }
     void stop() override {}
     [[nodiscard]] bool isPlaying() const override { return false; }
+    void setSourceRate(double /*hz*/) override {}
     void writeSamples(const QByteArray & /*samples*/, int /*sampleCount*/) override {}
 
     void emitError(const QString &msg)

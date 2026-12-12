@@ -1,17 +1,15 @@
 /**
  * @file test_audiostreamreceiver.cpp
  * @brief Unit tests for AudioStreamReceiverService — the UDP audio packet reception
- *        and jitter-buffer imperative shell.
+ *        imperative shell.
  *
  * Tests cover:
  * - Initial state (not active, correct defaults)
  * - bind() / close() lifecycle
  * - isActive() state tracking
  * - port() after successful bind
- * - jitterBufferSize configuration
- * - setAudioFormat() and sampleRate()
  * - Packet reception: samplesReady signal emitted via local UDP
- * - statsUpdated signal emitted after packets arrive
+ * - Loss, bursts and rebinding
  */
 
 #include "services/audiostreamreceiverservice.h"
@@ -56,19 +54,6 @@ private slots:
     void testInitialState_NotActive() { QVERIFY(!receiver_->isActive()); }
 
     void testInitialState_PortZero() { QCOMPARE(receiver_->port(), static_cast<quint16>(0)); }
-
-    void testInitialState_DefaultJitterBufferSize()
-    {
-        QCOMPARE(receiver_->jitterBufferSize(),
-                 AudioStreamReceiverService::DefaultJitterBufferSize);
-    }
-
-    void testInitialState_DefaultFormatPAL()
-    {
-        QCOMPARE(receiver_->audioFormat(), AudioStreamReceiverService::AudioFormat::PAL);
-    }
-
-    void testInitialState_BufferedPacketsZero() { QCOMPARE(receiver_->bufferedPackets(), 0); }
 
     // =========================================================
     // Constants
@@ -145,115 +130,90 @@ private slots:
     }
 
     // =========================================================
-    // jitterBufferSize configuration
-    // =========================================================
-
-    void testSetJitterBufferSize_UpdatesValue()
-    {
-        receiver_->setJitterBufferSize(5);
-
-        QCOMPARE(receiver_->jitterBufferSize(), 5);
-    }
-
-    void testSetJitterBufferSize_LargeValue()
-    {
-        receiver_->setJitterBufferSize(50);
-
-        QCOMPARE(receiver_->jitterBufferSize(), 50);
-    }
-
-    // =========================================================
-    // setAudioFormat / sampleRate
-    // =========================================================
-
-    void testSetAudioFormat_PAL_SetsFormat()
-    {
-        receiver_->setAudioFormat(AudioStreamReceiverService::AudioFormat::PAL);
-
-        QCOMPARE(receiver_->audioFormat(), AudioStreamReceiverService::AudioFormat::PAL);
-    }
-
-    void testSetAudioFormat_NTSC_SetsFormat()
-    {
-        receiver_->setAudioFormat(AudioStreamReceiverService::AudioFormat::NTSC);
-
-        QCOMPARE(receiver_->audioFormat(), AudioStreamReceiverService::AudioFormat::NTSC);
-    }
-
-    void testSampleRate_PAL_MatchesConstant()
-    {
-        receiver_->setAudioFormat(AudioStreamReceiverService::AudioFormat::PAL);
-
-        QVERIFY(qAbs(receiver_->sampleRate() - AudioStreamReceiverService::PalSampleRate) < 1.0);
-    }
-
-    void testSampleRate_NTSC_MatchesConstant()
-    {
-        receiver_->setAudioFormat(AudioStreamReceiverService::AudioFormat::NTSC);
-
-        QVERIFY(qAbs(receiver_->sampleRate() - AudioStreamReceiverService::NtscSampleRate) < 1.0);
-    }
-
-    // =========================================================
     // Packet reception via local UDP
     // =========================================================
 
-    void testReceive_ValidPacket_EmitsSamplesReady()
+    void testReceive_passesAudioOnAsItArrives()
     {
-        // Use a large jitter buffer size of 1 so that after receiving 1 packet
-        // the buffer is primed and samples flush immediately.
-        receiver_->setJitterBufferSize(1);
         QVERIFY(receiver_->bind(0));
-
         QSignalSpy spy(receiver_, &AudioStreamReceiverService::samplesReady);
 
-        QUdpSocket sender;
-        for (int i = 0; i < 5; ++i) {
-            QByteArray pkt = buildAudioPacket(static_cast<quint16>(i));
-            sender.writeDatagram(pkt, QHostAddress::LocalHost, receiver_->port());
-        }
+        // A single packet, although no other follows it
+        send(7);
 
-        QTRY_VERIFY_WITH_TIMEOUT(spy.count() >= 1, 3000);
+        QTRY_COMPARE(spy.count(), 1);
+        QCOMPARE(spy.first().at(0).toByteArray(),
+                 buildAudioPacket(7).mid(AudioStreamReceiverService::HeaderSize));
+        QCOMPARE(spy.first().at(1).toInt(), AudioStreamReceiverService::SamplesPerPacket);
     }
 
-    void testReceive_ValidPacket_SamplesHaveCorrectSize()
+    void testReceive_burst_losesNothing()
     {
-        receiver_->setJitterBufferSize(1);
         QVERIFY(receiver_->bind(0));
+        int frames = 0;
+        connect(receiver_, &AudioStreamReceiverService::samplesReady, this,
+                [&frames](const QByteArray &, int count) { frames += count; });
 
-        QSignalSpy spy(receiver_, &AudioStreamReceiverService::samplesReady);
-
-        QUdpSocket sender;
-        for (int i = 0; i < 5; ++i) {
-            QByteArray pkt = buildAudioPacket(static_cast<quint16>(i));
-            sender.writeDatagram(pkt, QHostAddress::LocalHost, receiver_->port());
+        for (quint16 i = 0; i < 60; ++i) {
+            send(i);
         }
 
-        QTRY_VERIFY_WITH_TIMEOUT(spy.count() >= 1, 3000);
+        QTRY_COMPARE(frames, 60 * AudioStreamReceiverService::SamplesPerPacket);
+    }
 
-        QByteArray samples = spy.first().first().toByteArray();
-        QCOMPARE(samples.size(), AudioStreamReceiverService::PayloadSize);
+    void testReceive_lostPacket_isFilledAndReported()
+    {
+        QVERIFY(receiver_->bind(0));
+        int frames = 0;
+        int gap = 0;
+        connect(receiver_, &AudioStreamReceiverService::samplesReady, this,
+                [&frames](const QByteArray &, int count) { frames += count; });
+        receiver_->setDiagnosticsCallback({{}, [&gap](int packets) { gap += packets; }});
+
+        for (const quint16 number : {1, 2, 4, 5, 6, 7}) {
+            send(number);
+        }
+
+        QTRY_COMPARE(frames, 7 * AudioStreamReceiverService::SamplesPerPacket);
+        QCOMPARE(gap, 1);
+    }
+
+    void testReceive_afterRebind_acceptsAnyFirstNumber()
+    {
+        QVERIFY(receiver_->bind(0));
+        QSignalSpy spy(receiver_, &AudioStreamReceiverService::samplesReady);
+        send(100);
+        QTRY_COMPARE(spy.count(), 1);
+
+        receiver_->close();
+        QVERIFY(receiver_->bind(0));
+        send(95);  // would be late in the stream before
+
+        QTRY_COMPARE(spy.count(), 2);
     }
 
     void testReceive_InvalidSizePacket_NotEmitted()
     {
-        receiver_->setJitterBufferSize(1);
         QVERIFY(receiver_->bind(0));
-
         QSignalSpy spy(receiver_, &IAudioStreamReceiverService::samplesReady);
 
-        // Send a garbage-size packet
-        QUdpSocket sender;
-        QByteArray badPkt(100, '\x00');
-        sender.writeDatagram(badPkt, QHostAddress::LocalHost, receiver_->port());
+        // The valid packet behind it shows that the garbage was handled
+        sender_.writeDatagram(QByteArray(100, '\0'), QHostAddress::LocalHost, receiver_->port());
+        send(1);
 
-        QTest::qWait(100);
-
-        QCOMPARE(spy.count(), 0);
+        QTRY_COMPARE(spy.count(), 1);
+        QCOMPARE(spy.first().at(1).toInt(), AudioStreamReceiverService::SamplesPerPacket);
     }
 
 private:
+    void send(quint16 sequenceNumber)
+    {
+        sender_.writeDatagram(buildAudioPacket(sequenceNumber), QHostAddress::LocalHost,
+                              receiver_->port());
+    }
+
     AudioStreamReceiverService *receiver_ = nullptr;
+    QUdpSocket sender_;
 };
 
 QTEST_MAIN(TestAudioStreamReceiver)

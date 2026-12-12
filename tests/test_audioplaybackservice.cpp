@@ -23,6 +23,11 @@ private:
     // Returns true when a usable audio output device is present
     static bool hasAudioDevice() { return !QMediaDevices::defaultAudioOutput().isNull(); }
 
+    static QByteArray silenceMs(int ms)
+    {
+        return QByteArray(static_cast<qsizetype>(ms) * 48 * audiostream::BytesPerSample, '\0');
+    }
+
 private slots:
     void init() { service_ = new AudioPlaybackService(this); }
 
@@ -39,43 +44,44 @@ private slots:
 
     void testInitialState_NotPlaying() { QVERIFY(!service_->isPlaying()); }
 
-    void testInitialState_DefaultSampleRate()
-    {
-        QCOMPARE(service_->sampleRate(), AudioPlaybackService::DefaultSampleRate);
-    }
-
     // =========================================================
-    // setSampleRate / sampleRate
+    // chooseFormat()
     // =========================================================
 
-    void testSetSampleRate_UpdatesValue()
+    void testChooseFormat_data()
     {
-        service_->setSampleRate(44100);
-
-        QCOMPARE(service_->sampleRate(), 44100);
+        QTest::addColumn<int>("preferredRate");
+        QTest::addColumn<QList<int>>("rates");
+        QTest::addColumn<int>("maxChannels");
+        QTest::addColumn<int>("expectedRate");  // 0 when nothing fits
+        QTest::addColumn<int>("expectedChannels");
+        QTest::newRow("common output") << 44100 << QList<int>{44100, 48000} << 2 << 48000 << 2;
+        QTest::newRow("no 48 kHz") << 44100 << QList<int>{44100} << 2 << 44100 << 2;
+        QTest::newRow("mono headset") << 16000 << QList<int>{16000} << 1 << 16000 << 1;
+        QTest::newRow("nothing fits") << 0 << QList<int>{} << 2 << 0 << 0;
     }
 
-    void testSetSampleRate_AnotherValue()
+    void testChooseFormat()
     {
-        service_->setSampleRate(48000);
+        QFETCH(int, preferredRate);
+        QFETCH(QList<int>, rates);
+        QFETCH(int, maxChannels);
+        QFETCH(int, expectedRate);
+        QFETCH(int, expectedChannels);
 
-        QCOMPARE(service_->sampleRate(), 48000);
+        const auto format =
+            AudioPlaybackService::chooseFormat(preferredRate, [&](const QAudioFormat &candidate) {
+                return rates.contains(candidate.sampleRate()) &&
+                       candidate.channelCount() <= maxChannels;
+            });
+
+        QCOMPARE(format.has_value(), expectedRate != 0);
+        if (format) {
+            QCOMPARE(format->sampleRate(), expectedRate);
+            QCOMPARE(format->channelCount(), expectedChannels);
+            QCOMPARE(format->sampleFormat(), QAudioFormat::Int16);
+        }
     }
-
-    // =========================================================
-    // Constants
-    // =========================================================
-
-    void testConstants_DefaultSampleRate()
-    {
-        QCOMPARE(AudioPlaybackService::DefaultSampleRate, 48000);
-    }
-
-    void testConstants_Channels() { QCOMPARE(AudioPlaybackService::Channels, 2); }
-
-    void testConstants_BitsPerSample() { QCOMPARE(AudioPlaybackService::BitsPerSample, 16); }
-
-    void testConstants_BytesPerFrame() { QCOMPARE(AudioPlaybackService::BytesPerFrame, 4); }
 
     // =========================================================
     // stop() — safe when not playing
@@ -170,21 +176,51 @@ private slots:
         QVERIFY(vol >= 0.0 && vol <= 1.0);
     }
 
-    void testWriteSamples_WithAudioDevice_DoesNotCrash()
+    void testWriteSamples_fillsTheReserve()
     {
         if (!hasAudioDevice()) {
             QSKIP("No audio output device available");
         }
-
         service_->start();
 
-        // Write one packet worth of silence
-        constexpr int sampleCount = 192;
-        QByteArray silence(
-            static_cast<qsizetype>(sampleCount) * AudioPlaybackService::BytesPerFrame, '\0');
-        service_->writeSamples(silence, sampleCount);
+        service_->writeSamples(silenceMs(100), 4800);
 
-        QVERIFY(true);  // no crash
+        // Less than the target, so the output cannot have taken any of it
+        QCOMPARE(service_->stats().reserveMs, 100);
+        QCOMPARE(service_->stats().underruns, quint64(0));
+    }
+
+    void testOutput_pullsFromTheReserve()
+    {
+        if (!hasAudioDevice()) {
+            QSKIP("No audio output device available");
+        }
+        service_->start();
+
+        service_->writeSamples(silenceMs(300), 14400);
+
+        QTRY_VERIFY(service_->stats().reserveMs < 300);
+    }
+
+    void testRestart_forgetsTheReserve()
+    {
+        if (!hasAudioDevice()) {
+            QSKIP("No audio output device available");
+        }
+        service_->start();
+        service_->writeSamples(silenceMs(100), 4800);
+
+        service_->stop();
+        QVERIFY(service_->start());
+
+        QCOMPARE(service_->stats().reserveMs, 0);
+    }
+
+    void testWriteSamples_whenNotPlaying_isIgnored()
+    {
+        service_->writeSamples(silenceMs(100), 4800);
+
+        QCOMPARE(service_->stats().reserveMs, 0);
     }
 
     void testDestructor_WhilePlaying_StopsWithoutNotifying()
