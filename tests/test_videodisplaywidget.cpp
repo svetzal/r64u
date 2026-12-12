@@ -30,9 +30,9 @@ using VideoFormat = VideoStreamReceiverService::VideoFormat;
 constexpr double SmoothDelayMs = playbackcore::timing(Mode::Smooth).videoDelayMs;
 
 /// A display whose time only passes when a test says so.
-struct Display
+struct DisplayFixture
 {
-    Display()
+    DisplayFixture()
     {
         widget.setClock([this]() { return nowMs; });
     }
@@ -114,7 +114,7 @@ private slots:
 
     void testLowLatency_showsAFrameOnArrival()
     {
-        Display display;
+        DisplayFixture display;
         display.widget.setPlaybackMode(Mode::LowLatency);
 
         display.receive(1);
@@ -125,7 +125,7 @@ private slots:
 
     void testSmooth_isTheDefaultAndHoldsFramesBack()
     {
-        Display display;
+        DisplayFixture display;
 
         display.receive(1);
         QCOMPARE(display.shownFrame(), -1);
@@ -140,7 +140,7 @@ private slots:
 
     void testSwitchToLowLatency_showsWhatWasWaiting()
     {
-        Display display;
+        DisplayFixture display;
         display.receive(1);
         display.receive(2);
 
@@ -152,7 +152,7 @@ private slots:
 
     void testFormat_changesWithTheDisplayedFrameNotOnArrival()
     {
-        Display display;
+        DisplayFixture display;
         QSignalSpy formats(&display.widget, &VideoDisplayWidget::formatChanged);
 
         display.receive(1, VideoFormat::NTSC);
@@ -170,7 +170,7 @@ private slots:
 
     void testClear_forgetsWaitingFrames()
     {
-        Display display;
+        DisplayFixture display;
         display.receive(1);
 
         display.widget.clear();
