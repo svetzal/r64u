@@ -8,11 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
-- **Streams that never start** - when no video arrives within five seconds of starting a stream, r64u stops waiting and the View screen explains why: the Ultimate streams only over its wired Ethernet port, not Wi-Fi, and a firewall on this computer may also block the video ([#6](https://github.com/svetzal/r64u/issues/6))
+- **Streams that never start** - when the device cannot start a stream, r64u says why on the View screen and in the status bar instead of leaving the screen black: turn off the device's Wi-Fi when it cannot find this computer from its wired port, connect an Ethernet cable when it has no wired link, or otherwise the device's own explanation ([#6](https://github.com/svetzal/r64u/issues/6))
+- When the device starts the stream but no video arrives within five seconds, r64u stops waiting and points to a firewall or the network between the two
 - The stream status says "Waiting for video..." instead of showing this computer's own address, which looked like the wrong device
-- Streaming works with a device that has a network password: r64u presents the password before its stream commands, and says so if the device rejects it
-- A stream command that cannot be delivered is reported once instead of several times
+- Streaming now works with a device that has a network password; in 0.12.0 the device silently ignored the stream commands
+- A stream that cannot be started is reported once instead of several times
 - The status bar no longer announces each stream command as it is sent, which hid more useful messages
+
+### Changed
+- Streams are started and stopped through the device's REST API instead of TCP port 64, so r64u no longer needs that port; the device needs firmware whose REST API has the `/v1/streams` commands
 
 ## [0.12.0] - 2026-09-27
 

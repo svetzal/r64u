@@ -1426,7 +1426,7 @@ add_executable(test_streamingmanager
     ${CMAKE_SOURCE_DIR}/src/services/keyboardinputservice.cpp
     ${CMAKE_SOURCE_DIR}/src/services/streamingservice.cpp
     ${CMAKE_SOURCE_DIR}/src/services/streamcontrolservice.cpp
-    ${CMAKE_SOURCE_DIR}/src/core/streamprotocolcore.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/streamadvicecore.cpp
     ${CMAKE_SOURCE_DIR}/src/services/udpstreamsocket.cpp
     ${CMAKE_SOURCE_DIR}/src/services/videostreamreceiverservice.cpp
     ${CMAKE_SOURCE_DIR}/src/core/videostreamcore.cpp
@@ -1556,26 +1556,26 @@ if(BUILD_COVERAGE)
     add_dependencies(coverage coverage_restresponsecore)
 endif()
 
-# StreamProtocolCore tests - pure stream control protocol serialisation, no I/O dependencies
-add_executable(test_streamprotocolcore
-    test_streamprotocolcore.cpp
-    ${CMAKE_SOURCE_DIR}/src/core/streamprotocolcore.cpp
+# StreamAdviceCore tests - pure wording of stream failures, no I/O dependencies
+add_executable(test_streamadvicecore
+    test_streamadvicecore.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/streamadvicecore.cpp
 )
 
-target_include_directories(test_streamprotocolcore PRIVATE
+target_include_directories(test_streamadvicecore PRIVATE
     ${CMAKE_SOURCE_DIR}/src
 )
 
-target_link_libraries(test_streamprotocolcore PRIVATE
+target_link_libraries(test_streamadvicecore PRIVATE
     Qt6::Core
     Qt6::Test
 )
 
-add_test(NAME StreamProtocolCoreTest COMMAND test_streamprotocolcore)
+add_test(NAME StreamAdviceCoreTest COMMAND test_streamadvicecore)
 
 if(BUILD_COVERAGE)
-    add_coverage_target(streamprotocolcore test_streamprotocolcore)
-    add_dependencies(coverage coverage_streamprotocolcore)
+    add_coverage_target(streamadvicecore test_streamadvicecore)
+    add_dependencies(coverage coverage_streamadvicecore)
 endif()
 
 # FtpCore tests - pure FTP protocol parsing, no I/O dependencies
@@ -1863,6 +1863,7 @@ add_executable(test_c64urestclient
 )
 
 target_include_directories(test_c64urestclient PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}  # tests/ dir - for fakes/
     ${CMAKE_SOURCE_DIR}/src
 )
 
@@ -2053,24 +2054,25 @@ if(BUILD_COVERAGE)
     add_dependencies(coverage coverage_httpfiledownloader)
 endif()
 
-# StreamControlService tests - TCP stream control client
+# StreamControlService tests - stream sessions over the REST client
 add_executable(test_streamcontrolservice
     test_streamcontrolservice.cpp
     ${IERROREMITTER_SOURCES}
+    mocks/mockrestclient.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/irestclient.cpp
     ${CMAKE_SOURCE_DIR}/src/services/istreamcontrolservice.cpp
     ${CMAKE_SOURCE_DIR}/src/services/streamcontrolservice.cpp
-    ${CMAKE_SOURCE_DIR}/src/core/streamprotocolcore.cpp
+    ${CMAKE_SOURCE_DIR}/src/utils/logging.cpp
 )
 
 target_include_directories(test_streamcontrolservice PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}  # tests/ dir - for fakes/
+    ${CMAKE_CURRENT_SOURCE_DIR}  # tests/ dir - for mocks/
     ${CMAKE_SOURCE_DIR}/src
 )
 
 target_link_libraries(test_streamcontrolservice PRIVATE
     Qt6::Core
     Qt6::Test
-    Qt6::Network
 )
 
 add_test(NAME StreamControlServiceTest COMMAND test_streamcontrolservice)
@@ -4026,7 +4028,7 @@ add_executable(test_mainwindow
     ${CMAKE_SOURCE_DIR}/src/ftp/ftpcommandqueue.cpp
     ${CMAKE_SOURCE_DIR}/src/ftp/ftptransferstate.cpp
     ${CMAKE_SOURCE_DIR}/src/services/ftpresponsehandler.cpp
-    ${CMAKE_SOURCE_DIR}/src/core/streamprotocolcore.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/streamadvicecore.cpp
     ${CMAKE_SOURCE_DIR}/src/core/restresponsecore.cpp
     ${CMAKE_SOURCE_DIR}/src/core/audiostreamcore.cpp
     ${CMAKE_SOURCE_DIR}/src/core/videostreamcore.cpp

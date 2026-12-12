@@ -84,6 +84,9 @@ public:
      */
     void typeText(const QString &text) override;
 
+    void startStream(DeviceStream stream, const QString &target) override;
+    void stopStream(DeviceStream stream) override;
+
     void getFileInfo(const QString &path) override;
     void createD64(const QString &path, const QString &diskName = QString(),
                    int tracks = 35) override;
@@ -118,7 +121,29 @@ private slots:
     void onReplyFinished(QNetworkReply *reply);
 
 private:
+    /// Where requests go, and what they must present there.
+    struct Device
+    {
+        QString host;
+        QString password;
+    };
+
+    /// A stream request awaiting its reply.
+    struct StreamRequest
+    {
+        DeviceStream stream = DeviceStream::Video;
+        bool isStart = false;
+    };
+
+    [[nodiscard]] static QNetworkRequest createRequest(const Device &device,
+                                                       const QString &endpoint);
     [[nodiscard]] QNetworkRequest createRequest(const QString &endpoint) const;
+    void sendStreamRequest(const StreamRequest &request, const QString &action);
+    void onStreamReplyFinished(const StreamRequest &request, QNetworkReply *reply);
+
+    /// Reads a reply's JSON body into @p json. Returns the error text, empty on success.
+    [[nodiscard]] static QString readReply(QNetworkReply *reply, QJsonObject &json);
+
     void sendGetRequest(const QString &endpoint, const QString &operation);
     void sendPutRequest(const QString &endpoint, const QString &operation,
                         const QByteArray &data = QByteArray());
@@ -134,8 +159,12 @@ private:
     QString host_;
     QString password_;
 
+    /// The device last asked for a stream, which a host change must not lose track of.
+    Device streamingDevice_;
+
     // Operation tracking
     QHash<QNetworkReply *, QString> pendingOperations_;
+    QHash<QNetworkReply *, StreamRequest> pendingStreamRequests_;
 };
 
 #endif  // C64URESTCLIENT_H

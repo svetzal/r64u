@@ -128,7 +128,7 @@ set(SOURCES
     src/ftp/ftpcommandqueue.cpp
     src/ftp/ftptransferstate.cpp
     src/services/ftpresponsehandler.cpp
-    src/core/streamprotocolcore.cpp
+    src/core/streamadvicecore.cpp
     src/core/restresponsecore.cpp
     src/core/audiostreamcore.cpp
     src/core/videostreamcore.cpp
@@ -280,7 +280,7 @@ set(HEADERS
     src/core/remotefiletreecore.h
     src/ftp/ftpcommandqueue.h
     src/ftp/ftptransferstate.h
-    src/core/streamprotocolcore.h
+    src/core/streamadvicecore.h
     src/core/restresponsecore.h
     src/core/audiostreamcore.h
     src/core/videostreamcore.h

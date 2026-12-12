@@ -37,7 +37,12 @@ void C64URestClient::setPassword(const QString &password)
 
 QNetworkRequest C64URestClient::createRequest(const QString &endpoint) const
 {
-    QUrl url(host_ + endpoint);
+    return createRequest({host_, password_}, endpoint);
+}
+
+QNetworkRequest C64URestClient::createRequest(const Device &device, const QString &endpoint)
+{
+    QUrl url(device.host + endpoint);
     QNetworkRequest request(url);
 
     request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
@@ -45,8 +50,8 @@ QNetworkRequest C64URestClient::createRequest(const QString &endpoint) const
     // Set request timeout
     request.setTransferTimeout(RequestTimeoutMs);
 
-    if (!password_.isEmpty()) {
-        request.setRawHeader("X-Password", password_.toUtf8());
+    if (!device.password.isEmpty()) {
+        request.setRawHeader("X-Password", device.password.toUtf8());
     }
 
     return request;
@@ -251,6 +256,55 @@ void C64URestClient::typeText(const QString &text)
     }
 }
 
+// Streams
+
+void C64URestClient::startStream(DeviceStream stream, const QString &target)
+{
+    streamingDevice_ = {host_, password_};
+    sendStreamRequest({stream, true}, "start?ip=" + QUrl::toPercentEncoding(target, ":"));
+}
+
+void C64URestClient::stopStream(DeviceStream stream)
+{
+    sendStreamRequest({stream, false}, "stop");
+}
+
+void C64URestClient::sendStreamRequest(const StreamRequest &request, const QString &action)
+{
+    const QString name = request.stream == DeviceStream::Video ? "video" : "audio";
+    const Device device =
+        streamingDevice_.host.isEmpty() ? Device{host_, password_} : streamingDevice_;
+    QNetworkReply *reply = networkManager_->put(
+        createRequest(device, "/v1/streams/" + name + ":" + action), QByteArray());
+    pendingStreamRequests_[reply] = request;
+}
+
+void C64URestClient::onStreamReplyFinished(const StreamRequest &request, QNetworkReply *reply)
+{
+    QJsonObject json;
+    QString error = readReply(reply, json);
+    if (reply->error() == QNetworkReply::OperationCanceledError ||
+        reply->error() == QNetworkReply::TimeoutError) {
+        error = tr("The device did not answer in time");
+    }
+
+    if (error.isEmpty()) {
+        if (request.isStart) {
+            emit streamStarted(request.stream);
+        } else {
+            emit streamStopped(request.stream);
+        }
+        return;
+    }
+    qCDebug(LogDevice) << "REST stream" << (request.isStart ? "start" : "stop")
+                       << "failed:" << error;
+    if (request.isStart) {
+        emit streamStartFailed(request.stream, error);
+    } else {
+        emit streamStopFailed(request.stream, error);
+    }
+}
+
 // File operations
 
 void C64URestClient::getFileInfo(const QString &path)
@@ -335,9 +389,35 @@ void C64URestClient::resetConfigToDefaults()
 
 // Response handling
 
+QString C64URestClient::readReply(QNetworkReply *reply, QJsonObject &json)
+{
+    const QByteArray data = reply->readAll();
+    const QJsonDocument doc = QJsonDocument::fromJson(data);
+    json = doc.object();
+    const QString deviceErrors = restresponse::extractErrors(json).join("; ");
+
+    if (reply->error() == QNetworkReply::NoError) {
+        return doc.isObject() ? deviceErrors : QStringLiteral("Invalid JSON response");
+    }
+    if (!deviceErrors.isEmpty()) {
+        return deviceErrors;
+    }
+    if (data.isEmpty() || doc.isObject()) {
+        return reply->errorString();
+    }
+    // Not JSON, include raw response
+    return reply->errorString() +
+           " - Response: " + QString::fromUtf8(data).left(ErrorResponsePreviewLength);
+}
+
 void C64URestClient::onReplyFinished(QNetworkReply *reply)
 {
     reply->deleteLater();
+
+    if (pendingStreamRequests_.contains(reply)) {
+        onStreamReplyFinished(pendingStreamRequests_.take(reply), reply);
+        return;
+    }
 
     QString operation = pendingOperations_.take(reply);
     if (operation.isEmpty()) {
@@ -349,42 +429,11 @@ void C64URestClient::onReplyFinished(QNetworkReply *reply)
         return;
     }
 
-    if (reply->error() != QNetworkReply::NoError) {
-        // Try to read the response body for more detailed error info
-        QByteArray errorData = reply->readAll();
-        QString errorMsg = reply->errorString();
-        if (!errorData.isEmpty()) {
-            QJsonDocument errorDoc = QJsonDocument::fromJson(errorData);
-            if (errorDoc.isObject()) {
-                QJsonObject errorJson = errorDoc.object();
-                QStringList errors = restresponse::extractErrors(errorJson);
-                if (!errors.isEmpty()) {
-                    errorMsg = errors.join("; ");
-                }
-            } else {
-                // Not JSON, include raw response
-                errorMsg +=
-                    " - Response: " + QString::fromUtf8(errorData).left(ErrorResponsePreviewLength);
-            }
-        }
-        qCDebug(LogDevice) << "REST error for" << operation << ":" << errorMsg;
-        emit operationFailed(operation, errorMsg);
-        return;
-    }
-
-    QByteArray data = reply->readAll();
-    QJsonDocument doc = QJsonDocument::fromJson(data);
-
-    if (!doc.isObject()) {
-        emit operationFailed(operation, "Invalid JSON response");
-        return;
-    }
-
-    QJsonObject json = doc.object();
-    QStringList errors = restresponse::extractErrors(json);
-
-    if (!errors.isEmpty()) {
-        emit operationFailed(operation, errors.join("; "));
+    QJsonObject json;
+    const QString error = readReply(reply, json);
+    if (!error.isEmpty()) {
+        qCDebug(LogDevice) << "REST error for" << operation << ":" << error;
+        emit operationFailed(operation, error);
         return;
     }
 

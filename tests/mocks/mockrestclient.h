@@ -9,6 +9,9 @@
 #include "services/irestclient.h"
 
 #include <QList>
+#include <QStringList>
+
+#include <utility>
 
 /**
  * @brief Mock REST client for testing services that depend on IRestClient.
@@ -62,6 +65,16 @@ public:
     void writeMem(const QString &address, const QByteArray &data) override;
     void typeText(const QString &text) override;
 
+    // IRestClient interface - streams, recorded as e.g. "start video 10.0.0.5:21000"
+    void startStream(DeviceStream stream, const QString &target) override
+    {
+        streamRequests_ << QStringLiteral("start %1 %2").arg(streamName(stream), target);
+    }
+    void stopStream(DeviceStream stream) override
+    {
+        streamRequests_ << QStringLiteral("stop %1").arg(streamName(stream));
+    }
+
     // IRestClient interface - file operations (no-op stubs)
     void getFileInfo(const QString &) override {}
     void createD64(const QString &, const QString & = QString(), int = 35) override {}
@@ -84,7 +97,20 @@ public:
     void mockEmitConnectionError(const QString &error);
     void mockEmitOperationFailed(const QString &operation, const QString &error);
     void mockEmitConfigsUpdated();
+    void mockEmitStreamStarted(DeviceStream stream) { emit streamStarted(stream); }
+    void mockEmitStreamStartFailed(DeviceStream stream, const QString &error)
+    {
+        emit streamStartFailed(stream, error);
+    }
+    void mockEmitStreamStopped(DeviceStream stream) { emit streamStopped(stream); }
+    void mockEmitStreamStopFailed(DeviceStream stream, const QString &error)
+    {
+        emit streamStopFailed(stream, error);
+    }
     void mockReset();
+
+    /// The stream requests since the last call, in order.
+    QStringList mockTakeStreamRequests() { return std::exchange(streamRequests_, {}); }
 
     [[nodiscard]] int mockGetInfoCallCount() const { return getInfoCalls_; }
     [[nodiscard]] int mockGetDrivesCallCount() const { return getDrivesCalls_; }
@@ -105,6 +131,12 @@ public:
     /// @}
 
 private:
+    static QString streamName(DeviceStream stream)
+    {
+        return stream == DeviceStream::Video ? QStringLiteral("video") : QStringLiteral("audio");
+    }
+
+    QStringList streamRequests_;
     QString host_;
     QString password_;
     int getInfoCalls_ = 0;

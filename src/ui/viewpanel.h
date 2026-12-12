@@ -102,7 +102,7 @@ private slots:
     void onVideoFormatDetected(int format);
     void onStreamingStarted();
     void onStreamingStopped();
-    void onNoVideoArrived(const QString &explanation);
+    void onStreamUnavailable(const QString &explanation);
     void onScalingModeChanged(int id);
     void onCaptureScreenshot();
     void onStartRecording();
@@ -117,7 +117,7 @@ private slots:
 
 private:
     /// What the placeholder screen says while there are no frames to show.
-    enum class StreamState { Idle, Starting, NoVideo };
+    enum class StreamState { Idle, Starting, Unavailable };
 
     void setupUi();
     void setupStatsOverlay();
@@ -159,7 +159,7 @@ private:
     QString streamStatusText_;
     bool keyboardFocused_ = false;
     StreamState streamState_ = StreamState::Idle;
-    QString noVideoExplanation_;  ///< Shown while streamState_ is NoVideo
+    QString unavailableExplanation_;  ///< Shown while streamState_ is Unavailable
 };
 
 #endif  // VIEWPANEL_H

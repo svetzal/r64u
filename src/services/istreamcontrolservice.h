@@ -1,43 +1,31 @@
 #ifndef ISTREAMCONTROLSERVICE_H
 #define ISTREAMCONTROLSERVICE_H
 
-#include "ierroremitter.h"
-
+#include <QObject>
 #include <QString>
 
 /**
- * @brief Abstract interface for controlling C64 Ultimate streaming sessions.
+ * @brief Abstract interface for starting and stopping the device's video and audio streams.
+ *
+ * The two streams are one session: they start together or not at all. Requests are
+ * answered asynchronously, and answers only ever concern the latest session: once
+ * stopAllStreams() has been called, nothing more is heard of the start before it.
  *
  * Concrete implementations include StreamControlService (production) and
  * MockStreamControlService (test).
  */
-class IStreamControlService : public IErrorEmitter
+class IStreamControlService : public QObject
 {
     Q_OBJECT
 
 public:
-    explicit IStreamControlService(QObject *parent = nullptr) : IErrorEmitter(parent) {}
+    explicit IStreamControlService(QObject *parent = nullptr) : QObject(parent) {}
     ~IStreamControlService() override = default;
 
     /**
-     * @brief Sets the target C64 Ultimate host.
-     * @param host Hostname or IP address of the device.
-     */
-    virtual void setHost(const QString &host) = 0;
-
-    /**
-     * @brief Returns the currently configured host.
-     */
-    [[nodiscard]] virtual QString host() const = 0;
-
-    /**
-     * @brief Sets the device's network password, presented before any command.
-     * @param password The password; empty when the device has none.
-     */
-    virtual void setPassword(const QString &password) = 0;
-
-    /**
-     * @brief Starts both video and audio streams to the specified target.
+     * @brief Asks the device to stream video and audio, replacing any earlier session.
+     *
+     * Answered by either started() or startFailed(), unless stopped first.
      * @param targetHost IP address to receive the streams.
      * @param videoPort UDP port for video.
      * @param audioPort UDP port for audio.
@@ -46,42 +34,34 @@ public:
                                  quint16 audioPort) = 0;
 
     /**
-     * @brief Stops both video and audio streams.
+     * @brief Asks the device to stop both streams.
+     *
+     * A start still in progress is followed by a stop, so the device ends up stopped.
      */
     virtual void stopAllStreams() = 0;
 
     /**
-     * @brief Clears any pending commands without sending them.
-     */
-    virtual void clearPendingCommands() = 0;
-
-    /**
-     * @brief Returns whether every command issued so far has settled.
-     *
-     * A command settles once it has been delivered to the device or has failed.
-     * @return true when nothing is queued or in flight.
+     * @brief Returns whether the device has answered everything asked of it so far.
      */
     [[nodiscard]] virtual bool isIdle() const = 0;
 
 signals:
     /**
-     * @brief Emitted when a command succeeds.
-     * @param command Description of the command that succeeded.
+     * @brief Emitted when the device has accepted both streams.
      */
-    void commandSucceeded(const QString &command);
+    void started();
 
     /**
-     * @brief Emitted when a command fails.
+     * @brief Emitted once when the device did not start one of the streams.
      *
-     * The implementation tells the user itself, through errorReported(), once for
-     * everything that failed for the same reason; receivers must not report it again.
-     * @param command Description of the command that failed.
-     * @param error Error description.
+     * The other stream may be running: call stopAllStreams(). This is not a report
+     * to the user; StreamingService turns it into one.
+     * @param deviceError Why, in the words of the device or the network layer.
      */
-    void commandFailed(const QString &command, const QString &error);
+    void startFailed(const QString &deviceError);
 
     /**
-     * @brief Emitted when the last outstanding command settles and isIdle() becomes true.
+     * @brief Emitted when isIdle() becomes true.
      */
     void idle();
 };

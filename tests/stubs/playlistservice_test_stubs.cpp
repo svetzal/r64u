@@ -59,10 +59,6 @@ void StreamingService::stopStreaming() {}
 
 void StreamingService::onVideoFormatDetected(int /*format*/) {}
 
-void StreamingService::onStreamCommandFailed(const QString & /*command*/, const QString & /*error*/)
-{
-}
-
 // ---------------------------------------------------------------------------
 // SonglengthsDatabaseService public slot stubs
 // ---------------------------------------------------------------------------

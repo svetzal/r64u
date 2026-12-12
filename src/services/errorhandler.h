@@ -190,10 +190,9 @@ private:
      * @brief Wires streaming-layer error signals from a StreamingService.
      *
      * Isolated from connectSources() so tests can link without the heavy
-     * streaming infrastructure (AudioStreamReceiverService, VideoStreamReceiverService,
-     * StreamControlService).
+     * streaming infrastructure (AudioStreamReceiverService, VideoStreamReceiverService).
      *
-     * @param ss StreamingService whose child receivers and control client to wire.
+     * @param ss StreamingService to wire, with its child receivers.
      */
     void connectStreamingServiceSources(StreamingService *ss);
 

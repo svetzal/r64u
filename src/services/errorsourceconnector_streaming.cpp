@@ -1,18 +1,12 @@
 #include "audiostreamreceiverservice.h"
 #include "errorhandler.h"
 #include "ierroremitter.h"
-#include "istreamcontrolservice.h"
-#include "streamcontrolservice.h"
 #include "streamingservice.h"
 #include "videostreamreceiverservice.h"
 
 void ErrorHandler::connectStreamingServiceSources(StreamingService *ss)
 {
-    // StreamingService and IStreamControlService now inherit IErrorEmitter
     registerSource(ss);
-    if (ss->streamControl()) {
-        registerSource(ss->streamControl());
-    }
 
     // AudioStreamReceiverService and VideoStreamReceiverService do NOT inherit
     // IErrorEmitter (their interfaces have no error signals), so use legacy path

@@ -50,7 +50,7 @@ class StreamingService : public IErrorEmitter
     Q_OBJECT
 
 public:
-    /// How long a started stream may go without video before it is given up.
+    /// How long a stream the device has accepted may go without video before it is given up.
     static constexpr std::chrono::milliseconds DefaultVideoWaitTimeout{5000};
 
     /**
@@ -107,9 +107,9 @@ public:
      * @brief Starts video and audio streaming.
      *
      * Binds UDP receivers, starts audio playback, and sends stream
-     * start commands to the device. The device never confirms the commands, so
-     * if no video arrives within the video wait timeout the stream is stopped,
-     * noVideoArrived() is emitted and one warning is reported.
+     * start requests to the device. If the device refuses them, or accepts them but
+     * no video arrives within the video wait timeout, the stream is stopped,
+     * streamUnavailable() is emitted and one warning is reported.
      *
      * @return true if streaming started successfully, false on error.
      */
@@ -137,16 +137,10 @@ public:
     bool stopStreamingBeforeExit(std::chrono::milliseconds timeout);
 
     /**
-     * @brief Overrides how long to wait for the first video after a start.
+     * @brief Overrides how long to wait for video once the device has accepted the stream.
      * @param timeout Wait applied from the next start on (default: DefaultVideoWaitTimeout).
      */
     void setVideoWaitTimeout(std::chrono::milliseconds timeout);
-
-    /**
-     * @brief Returns the stream control client.
-     * @return Pointer to the stream control client interface.
-     */
-    [[nodiscard]] IStreamControlService *streamControl() const { return streamControl_; }
 
     /**
      * @brief Returns the audio playback service.
@@ -197,13 +191,13 @@ signals:
     void streamingStopped();
 
     /**
-     * @brief Emitted after streamingStopped() when a stream was given up for lack of video.
+     * @brief Emitted after streamingStopped() when a stream did not start or sent no video.
      *
      * Lets a display keep the explanation on screen. It is not an error path of
      * its own: the same failure is reported to the user through errorReported().
-     * @param explanation User-facing text naming the likely causes.
+     * @param explanation User-facing text naming the likely cause and remedy.
      */
-    void noVideoArrived(const QString &explanation);
+    void streamUnavailable(const QString &explanation);
 
     /**
      * @brief Emitted when video format is detected.
@@ -213,7 +207,6 @@ signals:
 
 private slots:
     void onVideoFormatDetected(int format);
-    void onStreamCommandFailed(const QString &command, const QString &error);
 
 private:
     friend class TestStreamingService;
@@ -223,14 +216,16 @@ private:
     /// Opens the receivers and playback and asks the device to stream to @p targetHost.
     bool openStreams(const QString &targetHost);
 
-    /// Gives up on a started stream that has shown no video.
+    void onStreamsAccepted();
+    void onStartFailed(const QString &deviceError);
+    void onVideoArrived();
     void onVideoWaitExpired();
+
+    /// Stops the stream and tells the user why, once.
+    void giveUp(const QString &explanation);
 
     /// Sends the device stop commands and closes receivers and playback. Emits nothing.
     void releaseStreamingResources();
-
-    /// Closes receivers and playback without contacting the device. Emits nothing.
-    void releaseLocalResources();
 
     // Non-owned dependency
     DeviceConnectionManager *deviceConnection_ = nullptr;
@@ -252,11 +247,12 @@ private:
     // Owned streaming services (created by createDefault)
     StreamingDiagnosticsService *diagnostics_ = nullptr;
 
-    /// Runs from a start until the first video arrives or streaming stops.
+    /// Runs from the device's acceptance until the first video arrives or streaming stops.
     QTimer *videoWaitTimer_ = nullptr;
 
     // State
     bool isStreaming_ = false;
+    bool videoArrived_ = false;  ///< Since the latest start
     QString currentTargetHost_;
 };
 

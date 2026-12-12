@@ -7,8 +7,6 @@
  * All streaming sub-services are injected as mocks.
  */
 
-#include "core/streamprotocolcore.h"
-#include "fakes/fakestreamcontrolport.h"
 #include "mocks/mockaudioplaybackservice.h"
 #include "mocks/mockaudiostreamreceiverservice.h"
 #include "mocks/mockftpclient.h"
@@ -297,101 +295,85 @@ private slots:
         manager_->isStreaming_ = false;
     }
 
-    void testStreamControlAccessor_returnsInjectedPointer()
-    {
-        QCOMPARE(manager_->streamControl(), mockControl_);
-    }
-
     void testAudioPlaybackAccessor_returnsInjectedPointer()
     {
         QCOMPARE(manager_->audioPlayback(), mockPlayback_);
     }
 
     // -----------------------------------------------------------------------
-    // Stream command signal routing
+    // Refused starts, with the real stream control and everything that listens
+    // to the shared REST client, wired as the application does
     // -----------------------------------------------------------------------
 
-    void testNoVideo_stopConfirmationsDoNotReplaceTheWarning()
-    {
-        ErrorHandler errorHandler(nullptr);
-        errorHandler.registerSource(manager_);
-        ViewPanel panel(conn_, &errorHandler);
-        panel.setStreamingService(manager_);
-        QSignalSpy warnings(&errorHandler, &ErrorHandler::statusMessage);
-        manager_->setVideoWaitTimeout(0ms);
-        QVERIFY(manager_->openStreams(QStringLiteral("192.168.1.10")));
-
-        fireDueTimers();
-        mockControl_->mockEmitCommandSucceeded(QStringLiteral("stop video stream"));
-
-        QCOMPARE(warnings.count(), 1);
-        QVERIFY(warnings.first().first().toString().contains(QStringLiteral("wired Ethernet")));
-    }
-
-    void testStreamCommandFailed_leavesReportingToStreamControl()
+    void testStartRefused_stopsAndReportsOneWarningWithAdvice()
     {
         QSignalSpy reports(manager_, &IErrorEmitter::errorReported);
-        mockControl_->mockEmitCommandFailed("startAudio", "connection refused");
-        QCOMPARE(reports.count(), 0);
-    }
-
-    void testStartCommandFailed_stopsLocallyWithoutSendingStopCommands()
-    {
-        QVERIFY(manager_->openStreams(QStringLiteral("192.168.1.10")));
         QSignalSpy stopped(manager_, &StreamingService::streamingStopped);
+        QVERIFY(manager_->openStreams(QStringLiteral("192.168.1.10")));
 
-        mockControl_->mockEmitCommandFailed("start video stream", "rejected");
-        mockControl_->mockEmitCommandFailed("start audio stream", "rejected");
+        mockControl_->mockEmitStartFailed(QStringLiteral("Network Host Resolve Error"));
 
         QVERIFY(!manager_->isStreaming());
         QCOMPARE(stopped.count(), 1);
-        QCOMPARE(mockControl_->mockStopAllStreamsCallCount(), 0);
+        QCOMPARE(mockControl_->mockStopAllStreamsCallCount(), 1);
         QCOMPARE(mockVideo_->mockCloseCallCount(), 1);
-        QCOMPARE(mockAudio_->mockCloseCallCount(), 1);
-        QCOMPARE(mockPlayback_->mockStopCallCount(), 1);
+        QCOMPARE(reports.count(), 1);
+        QCOMPARE(reports.first().at(0).value<ErrorCategory>(), ErrorCategory::Connection);
+        QCOMPARE(reports.first().at(1).value<ErrorSeverity>(), ErrorSeverity::Warning);
+        QVERIFY(reports.first().at(3).toString().contains(QStringLiteral("Turn off Wi-Fi")));
     }
 
-    void testStart_givesStreamControlTheCurrentPassword()
+    void testStartRefused_userSeesOneMessageAndStaysConnected()
     {
-        conn_->setPassword(QStringLiteral("first"));
-        QVERIFY(manager_->openStreams(QStringLiteral("192.168.1.10")));
-        QCOMPARE(mockControl_->mockPassword(), QStringLiteral("first"));
-        manager_->stopStreaming();
-
-        conn_->setPassword(QString());
-        QVERIFY(manager_->openStreams(QStringLiteral("192.168.1.10")));
-        QCOMPARE(mockControl_->mockPassword(), QString());
-    }
-
-    void testStart_passwordRejected_userSeesOneMessage()
-    {
-        FakeStreamControlPort device;
-        device.setPasswordAnswer(FakeStreamControlPort::PasswordAnswer::Reject);
         makeConnected();
-        conn_->setPassword(QStringLiteral("wrong"));
-        auto *control = new StreamControlService();
-        control->setHost(QStringLiteral("127.0.0.1"));
-        control->setControlPort(device.port());
-        auto *service = makeServiceOwning(control);
-        // Wired as the application does
+        auto *service = makeServiceOwning(new StreamControlService(mockRest_));
         ErrorHandler errorHandler(nullptr);
         errorHandler.registerSource(service);
-        errorHandler.registerSource(control);
+        errorHandler.registerSource(mockRest_);
+        errorHandler.registerSource(conn_);
         ViewPanel panel(conn_, &errorHandler);
         service->setParent(&panel);
         panel.setStreamingService(service);
+        auto *video = panel.findChild<VideoDisplayWidget *>();
+        QVERIFY(video != nullptr);
         QSignalSpy userMessages(&errorHandler, &ErrorHandler::statusMessage);
-        QSignalSpy idle(control, &IStreamControlService::idle);
+        QSignalSpy succeeded(mockRest_, &IRestClient::operationSucceeded);
 
         QVERIFY(service->openStreams(QStringLiteral("192.168.1.10")));
-        QTRY_VERIFY_WITH_TIMEOUT(!userMessages.isEmpty(), 3000);
+        mockRest_->mockEmitStreamStarted(DeviceStream::Video);
+        mockRest_->mockTakeStreamRequests();
+        mockRest_->mockEmitStreamStartFailed(DeviceStream::Audio,
+                                             QStringLiteral("Network Host Resolve Error"));
 
-        QVERIFY(!service->isStreaming());
-        QVERIFY(control->isIdle());
-        QCOMPARE(idle.count(), 1);
-        QCOMPARE(device.connectionCount(), 1);
+        // The video stream did start, so it has to be stopped
+        QCOMPARE(mockRest_->mockTakeStreamRequests(),
+                 QStringList({QStringLiteral("stop video"), QStringLiteral("stop audio")}));
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral("stop refused")));
+        mockRest_->mockEmitStreamStopFailed(DeviceStream::Video, QStringLiteral("stop refused"));
+        mockRest_->mockEmitStreamStopped(DeviceStream::Audio);
+
         QCOMPARE(userMessages.count(), 1);
-        QVERIFY(userMessages.first().first().toString().contains(QStringLiteral("password")));
+        QCOMPARE(succeeded.count(), 0);
+        QVERIFY(conn_->isConnected());
+        const QString screen = video->placeholderLines().join(QLatin1Char(' '));
+        QVERIFY2(screen.contains(QStringLiteral("TURN OFF WI-FI ON THE DEVICE")),
+                 qPrintable(screen));
+        QVERIFY(!screen.contains(QStringLiteral("NOT STREAMING.")));
+    }
+
+    void testQuickRestart_lateRefusalOfTheFirstStartDoesNotStopTheSecond()
+    {
+        auto *service = makeServiceOwning(new StreamControlService(mockRest_));
+        QSignalSpy reports(service, &IErrorEmitter::errorReported);
+        QVERIFY(service->openStreams(QStringLiteral("192.168.1.10")));
+        service->stopStreaming();
+        QVERIFY(service->openStreams(QStringLiteral("192.168.1.10")));
+
+        mockRest_->mockEmitStreamStartFailed(DeviceStream::Video, QStringLiteral("late"));
+
+        QVERIFY(service->isStreaming());
+        QCOMPARE(reports.count(), 0);
+        delete service;
     }
 
     // -----------------------------------------------------------------------
@@ -545,7 +527,7 @@ private slots:
     }
 
     // =========================================================================
-    // No video after a start — the device refuses streams without saying so
+    // No video after a start — the device accepted, yet nothing gets through
     // =========================================================================
 
     void testNoVideo_whenWaitExpires_stopsAndReportsOneWarning()
@@ -554,6 +536,7 @@ private slots:
         QSignalSpy stopped(manager_, &StreamingService::streamingStopped);
         manager_->setVideoWaitTimeout(0ms);
         QVERIFY(manager_->openStreams(QStringLiteral("192.168.1.10")));
+        mockControl_->mockEmitStarted();
 
         fireDueTimers();
         fireDueTimers();
@@ -565,7 +548,7 @@ private slots:
         QCOMPARE(reports.first().at(0).value<ErrorCategory>(), ErrorCategory::Connection);
         QCOMPARE(reports.first().at(1).value<ErrorSeverity>(), ErrorSeverity::Warning);
         const QString details = reports.first().at(3).toString();
-        for (const char *expected : {"No video", "wired Ethernet", "Wi-Fi", "firewall"}) {
+        for (const char *expected : {"no video arrived", "firewall", "21000"}) {
             QVERIFY2(details.contains(QLatin1String(expected)), qPrintable(details));
         }
     }
@@ -575,6 +558,7 @@ private slots:
         QSignalSpy reports(manager_, &IErrorEmitter::errorReported);
         manager_->setVideoWaitTimeout(0ms);
         QVERIFY(manager_->openStreams(QStringLiteral("192.168.1.10")));
+        mockControl_->mockEmitStarted();
         mockVideo_->mockEmitFormatDetected(IVideoStreamReceiverService::VideoFormat::PAL);
 
         fireDueTimers();
@@ -588,6 +572,7 @@ private slots:
         QSignalSpy reports(manager_, &IErrorEmitter::errorReported);
         manager_->setVideoWaitTimeout(0ms);
         QVERIFY(manager_->openStreams(QStringLiteral("192.168.1.10")));
+        mockControl_->mockEmitStarted();
         mockVideo_->mockEmitFrameReady();
 
         fireDueTimers();
@@ -596,12 +581,58 @@ private slots:
         QCOMPARE(reports.count(), 0);
     }
 
+    void testNoVideo_videoBeforeTheDevicesAnswer_keepsStreaming()
+    {
+        QSignalSpy reports(manager_, &IErrorEmitter::errorReported);
+        manager_->setVideoWaitTimeout(0ms);
+        QVERIFY(manager_->openStreams(QStringLiteral("192.168.1.10")));
+        mockVideo_->mockEmitFormatDetected(IVideoStreamReceiverService::VideoFormat::PAL);
+        mockControl_->mockEmitStarted();
+
+        fireDueTimers();
+
+        QVERIFY(manager_->isStreaming());
+        QCOMPARE(reports.count(), 0);
+    }
+
+    void testNoVideo_secondSession_waitsForVideoAgain()
+    {
+        QSignalSpy reports(manager_, &IErrorEmitter::errorReported);
+        manager_->setVideoWaitTimeout(0ms);
+        QVERIFY(manager_->openStreams(QStringLiteral("192.168.1.10")));
+        mockControl_->mockEmitStarted();
+        mockVideo_->mockEmitFrameReady();
+        manager_->stopStreaming();
+        QVERIFY(manager_->openStreams(QStringLiteral("192.168.1.10")));
+        mockControl_->mockEmitStarted();
+
+        fireDueTimers();
+
+        QCOMPARE(reports.count(), 1);
+    }
+
+    void testNoVideo_deviceStillAnswering_waitsThenReportsOnlyTheRefusal()
+    {
+        QSignalSpy reports(manager_, &IErrorEmitter::errorReported);
+        manager_->setVideoWaitTimeout(0ms);
+        QVERIFY(manager_->openStreams(QStringLiteral("192.168.1.10")));
+
+        fireDueTimers();
+        QVERIFY(manager_->isStreaming());
+        QCOMPARE(reports.count(), 0);
+
+        mockControl_->mockEmitStartFailed(QStringLiteral("Network Host Resolve Error"));
+        fireDueTimers();
+        QCOMPARE(reports.count(), 1);
+    }
+
     void testNoVideo_stoppedWhileWaiting_reportsNothing()
     {
         QSignalSpy reports(manager_, &IErrorEmitter::errorReported);
         QSignalSpy stopped(manager_, &StreamingService::streamingStopped);
         manager_->setVideoWaitTimeout(0ms);
         QVERIFY(manager_->openStreams(QStringLiteral("192.168.1.10")));
+        mockControl_->mockEmitStarted();
         manager_->stopStreaming();
 
         fireDueTimers();
@@ -610,32 +641,20 @@ private slots:
         QCOMPARE(stopped.count(), 1);
     }
 
-    void testNoVideo_startCommandFailedWhileWaiting_reportsNoMissingVideo()
-    {
-        QSignalSpy noVideo(manager_, &StreamingService::noVideoArrived);
-        manager_->setVideoWaitTimeout(0ms);
-        QVERIFY(manager_->openStreams(QStringLiteral("192.168.1.10")));
-        mockControl_->mockEmitCommandFailed(QStringLiteral("start video stream"),
-                                            QStringLiteral("Connection refused"));
-
-        fireDueTimers();
-
-        QVERIFY(!manager_->isStreaming());
-        QCOMPARE(noVideo.count(), 0);
-    }
-
     void testNoVideo_destroyedWhileWaiting_notifiesNothing()
     {
-        auto *service = makeServiceOwning(new MockStreamControlService());
+        auto *control = new MockStreamControlService();
+        auto *service = makeServiceOwning(control);
         int notifications = 0;
         connect(service, &IErrorEmitter::errorReported, this,
                 [&notifications]() { ++notifications; });
         connect(service, &StreamingService::streamingStopped, this,
                 [&notifications]() { ++notifications; });
-        connect(service, &StreamingService::noVideoArrived, this,
+        connect(service, &StreamingService::streamUnavailable, this,
                 [&notifications]() { ++notifications; });
         service->setVideoWaitTimeout(0ms);
         QVERIFY(service->openStreams(QStringLiteral("192.168.1.10")));
+        control->mockEmitStarted();
 
         delete service;
         fireDueTimers();
@@ -655,23 +674,26 @@ private slots:
         manager_->setVideoWaitTimeout(0ms);
 
         QVERIFY(manager_->openStreams(QStringLiteral("192.168.1.10")));
+        mockControl_->mockEmitStarted();
         QVERIFY(screen().contains(QStringLiteral("STARTING STREAM...")));
         fireDueTimers();
 
         QVERIFY2(screen().contains(QStringLiteral("NO VIDEO ARRIVED")), qPrintable(screen()));
-        QVERIFY2(screen().contains(QStringLiteral("WIRED ETHERNET")), qPrintable(screen()));
+        QVERIFY2(screen().contains(QStringLiteral("FIREWALL")), qPrintable(screen()));
         QVERIFY(!screen().contains(QStringLiteral("NOT STREAMING.")));
         for (const QString &line : video->placeholderLines()) {
             QVERIFY2(line.size() <= 40, qPrintable(line));
         }
 
         QVERIFY(manager_->openStreams(QStringLiteral("192.168.1.10")));
+        mockControl_->mockEmitStarted();
         QVERIFY(!screen().contains(QStringLiteral("NO VIDEO ARRIVED")));
         mockVideo_->mockEmitFormatDetected(IVideoStreamReceiverService::VideoFormat::PAL);
         manager_->stopStreaming();
         QVERIFY(screen().contains(QStringLiteral("NOT STREAMING.")));
 
         QVERIFY(manager_->openStreams(QStringLiteral("192.168.1.10")));
+        mockControl_->mockEmitStarted();
         fireDueTimers();
         QVERIFY(screen().contains(QStringLiteral("NO VIDEO ARRIVED")));
         conn_->disconnectFromDevice();
@@ -701,61 +723,32 @@ private slots:
     // stopStreamingBeforeExit — telling the device while the event loop still runs
     // =========================================================================
 
-    void testStopStreamingBeforeExit_whileStreaming_deviceReceivesStopCommandsBeforeTeardown()
+    void testStopStreamingBeforeExit_startStillInProgress_waitsUntilTheDeviceIsStopped()
     {
-        // A local server stands in for the device's stream control port.
-        FakeStreamControlPort device;
-        QVERIFY(device.isListening());
-        auto *control = new StreamControlService();
-        control->setHost(QStringLiteral("127.0.0.1"));
-        control->setControlPort(device.port());
-        auto *service = makeServiceOwning(control);
-        service->isStreaming_ = true;
+        auto *service = makeServiceOwning(new StreamControlService(mockRest_));
+        QVERIFY(service->openStreams(QStringLiteral("192.168.1.10")));
+        mockRest_->mockTakeStreamRequests();
+        QStringList afterStart;
+        // The device answers, one event loop pass at a time, while the exit waits
+        QMetaObject::invokeMethod(
+            mockRest_,
+            [this, &afterStart]() {
+                mockRest_->mockEmitStreamStarted(DeviceStream::Video);
+                afterStart = mockRest_->mockTakeStreamRequests();
+                QMetaObject::invokeMethod(
+                    mockRest_,
+                    [this]() {
+                        mockRest_->mockEmitStreamStopped(DeviceStream::Video);
+                        mockRest_->mockEmitStreamStopped(DeviceStream::Audio);
+                    },
+                    Qt::QueuedConnection);
+            },
+            Qt::QueuedConnection);
 
-        QVERIFY(service->stopStreamingBeforeExit(2s));
-        // The app tears everything down right after the window closes.
-        delete service;
+        QVERIFY(service->stopStreamingBeforeExit(5s));
 
-        const QByteArray expected =
-            streamprotocol::buildStopCommand(streamprotocol::CommandType::StopVideo) +
-            streamprotocol::buildStopCommand(streamprotocol::CommandType::StopAudio);
-        QTRY_COMPARE_WITH_TIMEOUT(device.received(), expected, 3000);
-    }
-
-    void testStopStreamingBeforeExit_passwordAccepted_deliversStopCommands()
-    {
-        FakeStreamControlPort device;
-        device.setPasswordAnswer(FakeStreamControlPort::PasswordAnswer::Accept);
-        auto *control = new StreamControlService();
-        control->setHost(QStringLiteral("127.0.0.1"));
-        control->setControlPort(device.port());
-        control->setPassword(QStringLiteral("secret"));
-        auto *service = makeServiceOwning(control);
-        service->isStreaming_ = true;
-
-        QVERIFY(service->stopStreamingBeforeExit(2s));
-        delete service;
-
-        const QByteArray expected =
-            streamprotocol::buildAuthenticateCommand(QStringLiteral("secret")) +
-            streamprotocol::buildStopCommand(streamprotocol::CommandType::StopVideo) +
-            streamprotocol::buildStopCommand(streamprotocol::CommandType::StopAudio);
-        QTRY_COMPARE_WITH_TIMEOUT(device.received(), expected, 3000);
-    }
-
-    void testStopStreamingBeforeExit_passwordRejected_settles()
-    {
-        FakeStreamControlPort device;
-        device.setPasswordAnswer(FakeStreamControlPort::PasswordAnswer::Reject);
-        auto *control = new StreamControlService();
-        control->setHost(QStringLiteral("127.0.0.1"));
-        control->setControlPort(device.port());
-        control->setPassword(QStringLiteral("wrong"));
-        auto *service = makeServiceOwning(control);
-        service->isStreaming_ = true;
-
-        QVERIFY(service->stopStreamingBeforeExit(2s));
-        QCOMPARE(device.connectionCount(), 1);
+        QCOMPARE(afterStart,
+                 QStringList({QStringLiteral("stop video"), QStringLiteral("stop audio")}));
         delete service;
     }
 
@@ -781,8 +774,8 @@ private slots:
     void testStopStreamingBeforeExit_returnsAsSoonAsCommandsSettle()
     {
         manager_->isStreaming_ = true;
-        mockControl_->mockHoldCommandsOnStop();
-        QTimer::singleShot(50ms, mockControl_, [this]() { mockControl_->mockSettleCommands(); });
+        mockControl_->mockHoldStops();
+        QTimer::singleShot(50ms, mockControl_, [this]() { mockControl_->mockSettle(); });
         QElapsedTimer elapsed;
         elapsed.start();
 
@@ -794,7 +787,7 @@ private slots:
     void testStopStreamingBeforeExit_unresponsiveDevice_givesUpAtTimeout()
     {
         manager_->isStreaming_ = true;
-        mockControl_->mockHoldCommandsOnStop();
+        mockControl_->mockHoldStops();
         QElapsedTimer elapsed;
         elapsed.start();
 
@@ -802,21 +795,6 @@ private slots:
 
         QVERIFY(elapsed.elapsed() >= 150);
         QVERIFY(elapsed.elapsed() < 2000);
-    }
-
-    void testStopStreamingBeforeExit_unreachableDevice_returnsWithinTimeout()
-    {
-        auto *control = new StreamControlService();
-        control->setHost(QStringLiteral("192.0.2.1"));  // TEST-NET-1: never answers
-        auto *service = makeServiceOwning(control);
-        service->isStreaming_ = true;
-        QElapsedTimer elapsed;
-        elapsed.start();
-
-        service->stopStreamingBeforeExit(300ms);
-
-        QVERIFY(elapsed.elapsed() < 2000);
-        delete service;
     }
 };
 

@@ -290,7 +290,7 @@ private slots:
         // the streaming service (created next) is still alive.
         StreamingService *service = nullptr;
         new NotifyOnDestruction(
-            [&service]() { emit service->noVideoArrived(QStringLiteral("late")); }, panel);
+            [&service]() { emit service->streamUnavailable(QStringLiteral("late")); }, panel);
         service = new StreamingService(nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
                                        nullptr, panel);
         panel->setStreamingService(service);

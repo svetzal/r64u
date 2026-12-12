@@ -20,6 +20,7 @@
 #include "streamingdiagnosticsservice.h"
 #include "videostreamreceiverservice.h"
 
+#include "core/streamadvicecore.h"
 #include "utils/logging.h"
 
 #include <QEventLoop>
@@ -54,29 +55,31 @@ StreamingService::StreamingService(DeviceConnectionManager *connection,
             });
 
     // Either signal proves that video is getting through
-    connect(videoReceiver_, &IVideoStreamReceiverService::formatDetected, videoWaitTimer_,
-            &QTimer::stop);
-    connect(videoReceiver_, &IVideoStreamReceiverService::frameReady, videoWaitTimer_,
-            &QTimer::stop);
+    connect(videoReceiver_, &IVideoStreamReceiverService::formatDetected, this,
+            &StreamingService::onVideoArrived);
+    connect(videoReceiver_, &IVideoStreamReceiverService::frameReady, this,
+            &StreamingService::onVideoArrived);
 
     // Connect audio receiver to playback
     connect(audioReceiver_, &IAudioStreamReceiverService::samplesReady, audioPlayback_,
             &IAudioPlaybackService::writeSamples);
 
     // Connect stream control signals
-    connect(streamControl_, &IStreamControlService::commandFailed, this,
-            &StreamingService::onStreamCommandFailed);
+    connect(streamControl_, &IStreamControlService::started, this,
+            &StreamingService::onStreamsAccepted);
+    connect(streamControl_, &IStreamControlService::startFailed, this,
+            &StreamingService::onStartFailed);
 }
 
 StreamingService *StreamingService::createDefault(DeviceConnectionManager *connection,
                                                   QObject *parent)
 {
     // Create owned streaming services (parented to manager)
-    auto *streamControl = new StreamControlService(nullptr);
+    IRestClient *restClient = connection ? connection->restClient() : nullptr;
+    auto *streamControl = new StreamControlService(restClient, nullptr);
     auto *videoReceiver = new VideoStreamReceiverService(nullptr);
     auto *audioReceiver = new AudioStreamReceiverService(nullptr);
     auto *audioPlayback = new AudioPlaybackService(nullptr);
-    IRestClient *restClient = connection ? connection->restClient() : nullptr;
     auto *keyboardInput = new KeyboardInputService(restClient, nullptr);
     auto *networkProvider = new NetworkInterfaceProvider();
 
@@ -151,9 +154,6 @@ bool StreamingService::startStreaming()
         return false;
     }
 
-    // Clear any pending commands from previous sessions
-    streamControl_->clearPendingCommands();
-
     // Extract device host from REST client URL
     QString deviceUrl = deviceConnection_->restClient()->host();
     LOG_VERBOSE() << "StreamingService::startStreaming: deviceUrl from restClient:" << deviceUrl;
@@ -162,7 +162,6 @@ bool StreamingService::startStreaming()
         deviceHost = deviceUrl;
     }
     LOG_VERBOSE() << "StreamingService::startStreaming: extracted deviceHost:" << deviceHost;
-    streamControl_->setHost(deviceHost);
 
     // Find local IP that can reach the device
     QString targetHost = findLocalHostForDevice();
@@ -209,25 +208,21 @@ bool StreamingService::openStreams(const QString &targetHost)
         return false;
     }
 
-    streamControl_->setPassword(deviceConnection_->password());
-
-    // Send stream start commands to the device
-    LOG_VERBOSE() << "StreamingService::openStreams: Sending stream commands to device"
-                  << streamControl_->host() << "- target:" << targetHost
+    // Ask the device for the streams; it answers later
+    LOG_VERBOSE() << "StreamingService::openStreams: Requesting streams to" << targetHost
                   << "video port:" << VideoStreamReceiverService::DefaultPort
                   << "audio port:" << AudioStreamReceiverService::DefaultPort;
     streamControl_->startAllStreams(targetHost, VideoStreamReceiverService::DefaultPort,
                                     AudioStreamReceiverService::DefaultPort);
 
     isStreaming_ = true;
+    videoArrived_ = false;
     currentTargetHost_ = targetHost;
 
     // Enable diagnostics collection
     if (diagnostics_) {
         diagnostics_->setEnabled(true);
     }
-
-    videoWaitTimer_->start();
 
     emit streamingStarted(targetHost);
 
@@ -261,8 +256,8 @@ bool StreamingService::stopStreamingBeforeExit(std::chrono::milliseconds timeout
 
     const bool settled = streamControl_->isIdle();
     if (!settled) {
-        qCWarning(LogStreaming) << "Stream control commands still undelivered after"
-                                << timeout.count() << "ms; exiting anyway";
+        qCWarning(LogStreaming) << "Stream stop requests still unanswered after" << timeout.count()
+                                << "ms; exiting anyway";
     }
     return settled;
 }
@@ -272,27 +267,43 @@ void StreamingService::setVideoWaitTimeout(std::chrono::milliseconds timeout)
     videoWaitTimer_->setInterval(timeout);
 }
 
+void StreamingService::onStreamsAccepted()
+{
+    // Counted from here because the device may take seconds to answer, and a
+    // refusal is reported on its own. Video can even overtake the answer.
+    if (isStreaming_ && !videoArrived_) {
+        videoWaitTimer_->start();
+    }
+}
+
+void StreamingService::onVideoArrived()
+{
+    videoArrived_ = true;
+    videoWaitTimer_->stop();
+}
+
+void StreamingService::onStartFailed(const QString &deviceError)
+{
+    giveUp(streamadvicecore::explainStartFailure(deviceError));
+}
+
 void StreamingService::onVideoWaitExpired()
 {
-    const QString explanation =
-        tr("No video arrived from the device. The Ultimate streams only over its wired Ethernet "
-           "port, not Wi-Fi. A firewall on this computer may also block the video.");
+    giveUp(streamadvicecore::explainMissingVideo(VideoStreamReceiverService::DefaultPort));
+}
 
+void StreamingService::giveUp(const QString &explanation)
+{
     stopStreaming();
-    emit noVideoArrived(explanation);
+    emit streamUnavailable(explanation);
     emit errorReported(ErrorCategory::Connection, ErrorSeverity::Warning, tr("Streaming Error"),
                        explanation);
 }
 
 void StreamingService::releaseStreamingResources()
 {
-    streamControl_->stopAllStreams();
-    releaseLocalResources();
-}
-
-void StreamingService::releaseLocalResources()
-{
     videoWaitTimer_->stop();
+    streamControl_->stopAllStreams();
 
     // Disable diagnostics collection
     if (diagnostics_) {
@@ -323,17 +334,6 @@ void StreamingService::onVideoFormatDetected(int format)
     }
 
     emit videoFormatDetected(format);
-}
-
-void StreamingService::onStreamCommandFailed(const QString &command, const QString & /*error*/)
-{
-    // The stream control service reports the failure to the user. A start that
-    // never reached the device leaves nothing to stop there, and stop commands
-    // would fail, and be reported, for the same reason.
-    if (isStreaming_ && command.contains("start")) {
-        releaseLocalResources();
-        emit streamingStopped();
-    }
 }
 
 QString StreamingService::findLocalHostForDevice() const

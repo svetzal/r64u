@@ -255,8 +255,8 @@ void ViewPanel::updatePlaceholder()
               << tr("CONNECT TO THE ULTIMATE TO VIEW ITS SCREEN.");
     } else if (streamState_ == StreamState::Starting) {
         lines << tr("STARTING STREAM...");
-    } else if (streamState_ == StreamState::NoVideo) {
-        lines << noVideoExplanation_.toUpper() << QString()
+    } else if (streamState_ == StreamState::Unavailable) {
+        lines << unavailableExplanation_.toUpper() << QString()
               << tr("PRESS START STREAM TO TRY AGAIN.");
     } else {
         lines << tr("NOT STREAMING.") << QString() << tr("PRESS START STREAM TO WATCH THE C64.");
@@ -309,8 +309,8 @@ void ViewPanel::setStreamingService(StreamingService *manager)
             &ViewPanel::onStreamingStarted);
     connect(streamingService_, &StreamingService::streamingStopped, this,
             &ViewPanel::onStreamingStopped);
-    connect(streamingService_, &StreamingService::noVideoArrived, this,
-            &ViewPanel::onNoVideoArrived);
+    connect(streamingService_, &StreamingService::streamUnavailable, this,
+            &ViewPanel::onStreamUnavailable);
     connect(streamingService_, &StreamingService::videoFormatDetected, this,
             &ViewPanel::onVideoFormatDetected);
 
@@ -372,7 +372,7 @@ void ViewPanel::updateActions()
 void ViewPanel::onConnectionStateChanged()
 {
     updateActions();
-    if (streamState_ == StreamState::NoVideo) {
+    if (streamState_ == StreamState::Unavailable) {
         // The explanation was about the connection that just changed
         streamState_ = StreamState::Idle;
     }
@@ -514,10 +514,10 @@ void ViewPanel::onStreamingStopped()
     updatePlaceholder();
 }
 
-void ViewPanel::onNoVideoArrived(const QString &explanation)
+void ViewPanel::onStreamUnavailable(const QString &explanation)
 {
-    streamState_ = StreamState::NoVideo;
-    noVideoExplanation_ = explanation;
+    streamState_ = StreamState::Unavailable;
+    unavailableExplanation_ = explanation;
     updatePlaceholder();
 }
 

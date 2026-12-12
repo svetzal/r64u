@@ -8,6 +8,14 @@
 #include <QVariant>
 
 /**
+ * @brief The data streams the device can send to this computer.
+ */
+enum class DeviceStream {
+    Video,
+    Audio,
+};
+
+/**
  * @brief Device information returned by the Ultimate API.
  */
 struct DeviceInfo

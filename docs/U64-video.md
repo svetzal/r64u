@@ -6,7 +6,7 @@ This document specifies the network protocol used by the C64 Ultimate and Ultima
 
 1. [Overview](#overview)
 2. [Network Architecture](#network-architecture)
-3. [Control Protocol (TCP)](#control-protocol-tcp)
+3. [Stream Control](#stream-control)
 4. [Video Stream Protocol (UDP)](#video-stream-protocol-udp)
 5. [Audio Stream Protocol (UDP)](#audio-stream-protocol-udp)
 6. [Implementation Guide](#implementation-guide)
@@ -18,7 +18,7 @@ This document specifies the network protocol used by the C64 Ultimate and Ultima
 
 The C64 Ultimate family of devices (1541 Ultimate II/II+/III and Ultimate 64) can stream VIC-II video output and SID audio output over Ethernet in real-time. The streaming uses:
 
-- **TCP port 64** for control commands (starting/stopping streams)
+- **The REST API** (HTTP port 80) for starting and stopping streams; the older binary commands on TCP port 64 do the same
 - **UDP** for data streams (video on port 21000, audio on port 21001 by default)
 
 ### Key Characteristics
@@ -41,9 +41,9 @@ The C64 Ultimate family of devices (1541 Ultimate II/II+/III and Ultimate 64) ca
 │  C64 Ultimate /     │                    │    Receiving        │
 │  Ultimate 64        │                    │    Application      │
 │                     │                    │                     │
-│  ┌───────────────┐  │   TCP port 64      │  ┌───────────────┐  │
-│  │ Control Port  │◄─┼────────────────────┼──┤ TCP Client    │  │
-│  └───────────────┘  │   (commands)       │  └───────────────┘  │
+│  ┌───────────────┐  │   HTTP port 80     │  ┌───────────────┐  │
+│  │ REST API      │◄─┼────────────────────┼──┤ HTTP Client   │  │
+│  └───────────────┘  │   (start, stop)    │  └───────────────┘  │
 │                     │                    │                     │
 │  ┌───────────────┐  │   UDP port 21000   │  ┌───────────────┐  │
 │  │ Video Stream  │──┼────────────────────┼─►│ UDP Receiver  │  │
@@ -60,7 +60,8 @@ The C64 Ultimate family of devices (1541 Ultimate II/II+/III and Ultimate 64) ca
 
 | Port | Protocol | Purpose |
 |------|----------|---------|
-| 64 | TCP | Control commands |
+| 80 | TCP | REST API, including stream control |
+| 64 | TCP | Binary control commands (not used by r64u) |
 | 21000 | UDP | Video stream (configurable) |
 | 21001 | UDP | Audio stream (configurable) |
 
@@ -70,20 +71,37 @@ The streams can also be sent to multicast addresses in the range `224.0.0.0` to 
 
 ---
 
-## Control Protocol (TCP)
+## Stream Control
+
+The device streams only through its wired Ethernet port, never over Wi-Fi.
+
+### REST API
+
+This is what r64u uses. The `ip` parameter is the destination of the UDP packets. A device with a network password expects it in the `X-Password` header.
+
+| Request | Effect |
+|---------|--------|
+| `PUT /v1/streams/video:start?ip=IP:PORT` | Start the video stream |
+| `PUT /v1/streams/audio:start?ip=IP:PORT` | Start the audio stream |
+| `PUT /v1/streams/video:stop` | Stop the video stream |
+| `PUT /v1/streams/audio:stop` | Stop the audio stream |
+
+The device answers `{"errors":[]}` when it accepts the request, and names the reason when it cannot start the stream. See [REST-spec.md](REST-spec.md#data-streams-ultimate-64-only) for the known errors.
+
+### Binary Commands on TCP Port 64
+
+r64u does not use these commands, because the device never reports a refused start here: a stream that cannot start looks the same as one that is about to, except that no UDP packets follow. They are described for reference.
 
 Control commands are sent via TCP to port 64 on the C64 Ultimate device. Commands use a binary format with little-endian byte ordering.
 
-### Connection Setup
+#### Connection Setup
 
 1. Open a TCP connection to the C64 Ultimate's IP address on port 64
 2. If the device has a network password, send the authenticate command and wait for the answer (see below)
 3. Send the appropriate command bytes
 4. Close the connection (no response is expected)
 
-The device streams only through its wired Ethernet port, never over Wi-Fi. It does not report a refused start: a stream that cannot start looks the same as one that is about to, except that no UDP packets follow.
-
-### Command Format
+#### Command Format
 
 Commands have the following structure:
 
@@ -94,14 +112,14 @@ Commands have the following structure:
 | 2 | 2 bytes | Parameter length (little-endian) |
 | 4 | varies | Parameters (if any) |
 
-### Stream IDs
+#### Stream IDs
 
 | ID | Stream Type |
 |----|-------------|
 | 0 | VIC Video |
 | 1 | Audio (SID) |
 
-### Authenticate Command
+#### Authenticate Command
 
 A device with a network password closes the connection when any other command arrives first. Without a password this command is not needed.
 
@@ -114,7 +132,7 @@ A device with a network password closes the connection when any other command ar
 
 The device answers with one byte: `1` when the password is correct, or `0` after a delay of about one second when it is wrong, after which it closes the connection. Read the answer before sending further commands: closing the connection with the answer unread can reset it and lose them. (Source: `software/network/socket_dma.cc` in the 1541ultimate firmware.)
 
-### Start Stream Command
+#### Start Stream Command
 
 To start a stream, send command code `0x20 + stream_id`:
 
@@ -141,7 +159,7 @@ FF          - Command marker
 31 39 32 ... - "192.168.1.100:21000" in ASCII
 ```
 
-### Stop Stream Command
+#### Stop Stream Command
 
 To stop a stream, send command code `0x30 + stream_id`:
 
@@ -163,7 +181,7 @@ FF          - Command marker
 00 00       - No parameters
 ```
 
-### Duration Parameter
+#### Duration Parameter
 
 If you want a timed stream instead of infinite:
 
@@ -358,11 +376,10 @@ Packet rate: approximately 250 packets/second
    - Set sockets to non-blocking mode
 
 2. **Start Streaming**
-   - Open TCP connection to C64 Ultimate port 64
-   - Authenticate if the device has a network password
-   - Send start command for video stream (to your IP:21000)
-   - Send start command for audio stream (to your IP:21001)
-   - Close TCP connection
+   - Request the video stream (`video:start`, to your IP:21000)
+   - Once it is accepted, request the audio stream (`audio:start`, to your IP:21001)
+   - If either is refused, stop both and report the device's error
+   - If both are accepted but no packets arrive, suspect a firewall
 
 3. **Receive and Process Video**
    - Receive UDP packets on video port
@@ -379,9 +396,8 @@ Packet rate: approximately 250 packets/second
    - Play/encode audio
 
 5. **Stopping**
-   - Open TCP connection to C64 Ultimate port 64
-   - Authenticate if the device has a network password
-   - Send stop commands for both streams
+   - Wait for the answer to a start still in progress, so that the stop cannot overtake it
+   - Request `video:stop` and `audio:stop`
    - Close sockets
 
 ### Handling Packet Loss
@@ -468,7 +484,8 @@ The full streamed resolution includes borders around the 320×200 active screen 
 ### Protocol Constants Summary
 
 ```
-Control Port:           64 (TCP)
+Control Port:           80 (HTTP, REST API)
+Binary Control Port:    64 (TCP, not used by r64u)
 Default Video Port:     21000 (UDP)
 Default Audio Port:     21001 (UDP)
 

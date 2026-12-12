@@ -91,6 +91,25 @@ public:
      */
     virtual void typeText(const QString &text) = 0;
 
+    /**
+     * @brief Asks the device to start sending a stream.
+     *
+     * Answered by streamStarted() or streamStartFailed(), never by the operation
+     * signals or connectionError().
+     * @param stream The stream to start.
+     * @param target Where to send it, as "IP:port".
+     */
+    virtual void startStream(DeviceStream stream, const QString &target) = 0;
+
+    /**
+     * @brief Asks the device that last started a stream to stop one.
+     *
+     * Goes to that device even if setHost() has named another since. Answered by
+     * streamStopped() or streamStopFailed() only.
+     * @param stream The stream to stop.
+     */
+    virtual void stopStream(DeviceStream stream) = 0;
+
     virtual void getFileInfo(const QString &path) = 0;
 
     /**
@@ -159,6 +178,23 @@ signals:
     void configSavedToFlash();
     void configLoadedFromFlash();
     void configResetToDefaults();
+
+    void streamStarted(DeviceStream stream);
+
+    /**
+     * @brief Emitted when a stream did not start.
+     *
+     * Not forwarded to errorReported(): the requester decides what the user hears,
+     * because both streams of a session usually fail together.
+     * @param stream The stream that did not start.
+     * @param error The device's own error text, or the network error.
+     */
+    void streamStartFailed(DeviceStream stream, const QString &error);
+
+    void streamStopped(DeviceStream stream);
+
+    /// Emitted when a stream stop went unconfirmed. Not forwarded to errorReported().
+    void streamStopFailed(DeviceStream stream, const QString &error);
 
     void operationSucceeded(const QString &operation);
     void operationFailed(const QString &operation, const QString &error);

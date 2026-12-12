@@ -194,6 +194,18 @@ For the formal OpenAPI 3.1 specification, see [c64-openapi.yaml](c64-openapi.yam
 - Audio: UDP 11001
 - Debug: UDP 11002
 
+r64u always names the port: `PUT /v1/streams/video:start?ip=192.168.1.100:21000`.
+
+A stream travels only over the device's wired Ethernet port, never over Wi-Fi. A refused start gives these errors:
+
+| Status | `errors` text | Cause |
+|--------|---------------|-------|
+| 404 | `Network Host Resolve Error` | The device cannot find the destination from its wired port. Seen on firmware 1.1.0 about one second after the request, with Wi-Fi and Ethernet both on in one subnet |
+| 500 | `Wired Ethernet link is down or has no IP address` | No wired link, newer firmware (from the firmware source, not observed) |
+| 500 | `No Operational Network Interface` | No wired link, older firmware (from the firmware source, not observed) |
+
+`src/core/streamadvicecore.cpp` turns these texts into advice for the user.
+
 ---
 
 ### File Operations
@@ -250,7 +262,7 @@ HTTP status codes:
 | `/v1/machine:*` | Yes | All machine control + `typeText()` for keyboard buffer |
 | `/v1/runners:*` | Partial | PUT methods only (no uploads) |
 | `/v1/drives` | Yes | Full drive control |
-| `/v1/streams:*` | Yes | Via StreamControlClient |
+| `/v1/streams:*` | Yes | `startStream()`, `stopStream()` for video and audio, sequenced by `StreamControlService` |
 | `/v1/files:info` | Yes | `getFileInfo()` |
 | `/v1/files:create_*` | Partial | D64 and D81 only |
 

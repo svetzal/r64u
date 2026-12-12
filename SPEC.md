@@ -74,7 +74,7 @@
 | `VideoStreamReceiverService` | UDP receiver for video stream packets | ✅ |
 | `AudioStreamReceiverService` | UDP receiver for audio stream packets | ✅ |
 | `AudioPlaybackService` | Audio playback via Qt Multimedia | ✅ |
-| `StreamControlService` | TCP client for video/audio stream control | ✅ |
+| `StreamControlService` | Starts and stops the video and audio streams via REST API | ✅ |
 | `KeyboardInputService` | PETSCII keyboard input via REST API | ✅ |
 | `ConfigFileLoaderService` | Load and apply .cfg files to device | ✅ |
 | `SystemCredentialStore` | Secure password storage (macOS Keychain) via `ICredentialStore` | ✅ |
@@ -338,9 +338,8 @@ Live video and audio streaming from the C64U device.
 - ✅ Qt Multimedia audio output
 
 **Stream Control:**
-- ✅ TCP control protocol on port 64
-- ✅ Start/stop video and audio streams
-- ✅ Configurable stream duration
+- ✅ Start/stop video and audio streams via REST API
+- ✅ Advice that fits the failure when a stream cannot start or no video arrives
 
 ### 10. Keyboard Input ✅
 
@@ -459,12 +458,12 @@ Download: FTP RETR /remote/path → local file
 
 ### Video/Audio Streaming Integration ✅
 
-**Stream Control (TCP port 64):**
+**Stream Control (REST):**
 ```
-Start Video: [0x20] [0xFF] [len_lo] [len_hi] [duration] [IP:PORT]
-Stop Video:  [0x30] [0xFF] [0x00] [0x00]
-Start Audio: [0x21] [0xFF] [len_lo] [len_hi] [duration] [IP:PORT]
-Stop Audio:  [0x31] [0xFF] [0x00] [0x00]
+Start Video: PUT /v1/streams/video:start?ip=IP:PORT
+Stop Video:  PUT /v1/streams/video:stop
+Start Audio: PUT /v1/streams/audio:start?ip=IP:PORT
+Stop Audio:  PUT /v1/streams/audio:stop
 ```
 
 **Video Stream (UDP port 21000):**
@@ -545,7 +544,7 @@ r64u/
 │   │   ├── deviceconnection.cpp/.h           ✅
 │   │   ├── c64urestclient.cpp/.h             ✅
 │   │   ├── c64uftpclient.cpp/.h              ✅
-│   │   ├── streamcontrolclient.cpp/.h        ✅
+│   │   ├── streamcontrolservice.cpp/.h       ✅
 │   │   ├── videostreamreceiver.cpp/.h        ✅
 │   │   ├── audiostreamreceiver.cpp/.h        ✅
 │   │   ├── audioplaybackservice.cpp/.h       ✅
