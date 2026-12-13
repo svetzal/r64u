@@ -3,10 +3,46 @@
 #include "core/themecore.h"
 
 #include <QHBoxLayout>
+#include <QPainter>
+#include <QStyle>
+
+#include <algorithm>
 
 namespace {
+
 constexpr int kLedSize = 10;  // visual.md 6.6
-}
+
+/// A label that asks for room for its whole text but makes do with less, leaving out the
+/// middle. In the toolbar it gives way before a button lands in the overflow menu.
+class ShrinkingLabel : public QLabel
+{
+public:
+    using QLabel::QLabel;
+
+    [[nodiscard]] QSize minimumSizeHint() const override
+    {
+        constexpr int readableChars = 8;
+        QSize size = QLabel::minimumSizeHint();
+        size.setWidth(std::min(size.width(), fontMetrics().averageCharWidth() * readableChars));
+        return size;
+    }
+
+protected:
+    void paintEvent(QPaintEvent *event) override
+    {
+        if (width() >= sizeHint().width()) {
+            QLabel::paintEvent(event);
+            return;
+        }
+        QPainter painter(this);
+        const QRect area = contentsRect();
+        style()->drawItemText(&painter, area, static_cast<int>(alignment()), palette(), isEnabled(),
+                              fontMetrics().elidedText(text(), Qt::ElideMiddle, area.width()),
+                              foregroundRole());
+    }
+};
+
+}  // namespace
 
 ConnectionStatusWidget::ConnectionStatusWidget(QWidget *parent) : QWidget(parent)
 {
@@ -21,7 +57,7 @@ ConnectionStatusWidget::ConnectionStatusWidget(QWidget *parent) : QWidget(parent
     statusLabel_ = new QLabel(tr("Disconnected"));
     layout->addWidget(statusLabel_);
 
-    hostnameLabel_ = new QLabel();
+    hostnameLabel_ = new ShrinkingLabel();
     hostnameLabel_->setVisible(false);
     layout->addWidget(hostnameLabel_);
 
@@ -64,6 +100,7 @@ void ConnectionStatusWidget::setConnecting(bool connecting)
 void ConnectionStatusWidget::setHostname(const QString &hostname)
 {
     hostnameLabel_->setText(hostname);
+    hostnameLabel_->setToolTip(hostname);  // the label may show it shortened
     hostnameLabel_->setVisible(!hostname.isEmpty() && connected_);
 }
 

@@ -142,17 +142,41 @@ private slots:
         QVERIFY(toolBar->widgetForAction(result.connectAction)->objectName().isEmpty());
     }
 
-    void testBuild_preferencesIsOnTheToolBarOnlyWhereTheAppMenuLacksIt()
+    /// Also on a Mac, where the app menu has it too: people look for it on the toolbar (#10).
+    void testBuild_preferencesFollowsTheDeviceButtonsInAGroupOfItsOwn()
     {
         auto result = buildResult();
         QToolBar *toolBar = qobject_cast<QToolBar *>(result.connectionStatus->parentWidget());
-        QVERIFY(result.prefsAction != nullptr);  // MainWindow wires it on every platform
+        const QList<QAction *> actions = toolBar->actions();
 
-#ifdef Q_OS_MACOS
-        QVERIFY(!toolBar->actions().contains(result.prefsAction));
-#else
-        QVERIFY(toolBar->actions().contains(result.prefsAction));
-#endif
+        const qsizetype position = actions.indexOf(result.prefsAction);
+        QVERIFY2(position > 0, "Preferences is not on the toolbar");
+        QVERIFY(actions[position - 1]->isSeparator());
+        QCOMPARE(actions[position - 2], result.powerOffAction);
+    }
+
+    /// The status is last, so it would be the first to go into the overflow menu (#10).
+    void testNarrowWindow_shortensTheDeviceNameBeforeAnythingOverflows()
+    {
+        auto result = buildResult();
+        QToolBar *toolBar = qobject_cast<QToolBar *>(result.connectionStatus->parentWidget());
+        toolBar->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        toolBar->setMovable(false);
+        result.connectionStatus->setConnected(true);
+        result.connectionStatus->setHostname("C64-Ultimate-464436");
+        result.connectionStatus->setFirmwareVersion("3.12a");
+
+        QWidget *window = toolBar->window();
+        window->show();
+        constexpr int tooNarrowBy = 20;
+        window->resize(toolBar->sizeHint().width() - tooNarrowBy, 300);
+        QCoreApplication::processEvents();
+
+        QCOMPARE(toolBar->width(), window->width());
+        QVERIFY2(result.connectionStatus->isVisible(),
+                 "connection status was pushed into the toolbar's overflow menu");
+        QVERIFY(buttonFor(toolBar, result.prefsAction)->isVisible());
+        window->hide();
     }
 
     void testBuild_everyActionHasAnIcon()

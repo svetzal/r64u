@@ -18,6 +18,7 @@
 #include "ui/filedetailspanel.h"
 #include "ui/panelcoordinator.h"
 #include "ui/playlistwidget.h"
+#include "ui/preferencesdialog.h"
 #include "ui/transferpanel.h"
 #include "ui/videodisplaywidget.h"
 #include "ui/viewpanel.h"
@@ -39,6 +40,7 @@
 #include <QtTest>
 
 #include <algorithm>
+#include <functional>
 
 class TestMainWindow : public QObject
 {
@@ -109,6 +111,42 @@ class TestMainWindow : public QObject
             }
         }
         return nullptr;
+    }
+
+    static QToolButton *toolBarButton(MainWindow &window, const QString &text)
+    {
+        for (QToolButton *button : systemToolBar(window)->findChildren<QToolButton *>()) {
+            if (button->defaultAction() && button->defaultAction()->text() == text) {
+                return button;
+            }
+        }
+        return nullptr;
+    }
+
+    static QAction *menuItemWithRole(MainWindow &window, QAction::MenuRole role)
+    {
+        for (const QAction *menu : window.menuBar()->actions()) {
+            for (QAction *item : menu->menu()->actions()) {
+                if (item->menuRole() == role) {
+                    return item;
+                }
+            }
+        }
+        return nullptr;
+    }
+
+    /// Whether @p press opens Preferences; closes it again.
+    static bool opensPreferences(MainWindow &window, const std::function<void()> &press)
+    {
+        bool opened = false;
+        QTimer::singleShot(0, &window, [&opened]() {
+            if (QWidget *modal = QApplication::activeModalWidget()) {
+                opened = qobject_cast<PreferencesDialog *>(modal) != nullptr;
+                modal->close();
+            }
+        });
+        press();
+        return opened;
     }
 
     static void showAtKnownSize(MainWindow &window)
@@ -278,6 +316,26 @@ private slots:
         QVERIFY2(listingErrorSpy.count() <= 1,
                  qPrintable(QStringLiteral("listing of / failed %1 times while disconnected")
                                 .arg(listingErrorSpy.count())));
+    }
+
+    /// The toolbar's button and the menu's item are two ways to the same dialog (#10).
+    void testPreferences_opensFromTheToolBarAndFromTheMenu()
+    {
+        MainWindow window;
+        showAtKnownSize(window);
+
+        QToolButton *button = toolBarButton(window, QStringLiteral("Preferences"));
+        QVERIFY2(button != nullptr, "Preferences is not on the toolbar");
+        QVERIFY(opensPreferences(window, [button]() { button->click(); }));
+
+        QAction *menuItem = menuItemWithRole(window, QAction::PreferencesRole);
+        QVERIFY(menuItem != nullptr);
+        QVERIFY(opensPreferences(window, [menuItem]() { menuItem->trigger(); }));
+
+        // In a menu, macOS would take the button's action for the app menu's Settings item
+        for (const QObject *place : button->defaultAction()->associatedObjects()) {
+            QVERIFY(qobject_cast<const QMenu *>(place) == nullptr);
+        }
     }
 
     void testClose_errorsDuringQuitShowNoDialog()

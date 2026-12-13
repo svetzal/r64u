@@ -10,7 +10,8 @@
  * @brief Status-bar LED plus label showing the device connection state.
  *
  * The single LED (visual.md 2.2) sits to the left of the text so the reading
- * order is LED, state, hostname, firmware.
+ * order is LED, state, hostname, firmware. Where space is short, a long hostname
+ * is shown without its middle; its tooltip has all of it.
  */
 class ConnectionStatusWidget : public QWidget, public IConnectionStatusView
 {

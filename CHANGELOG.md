@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- On a Mac, the toolbar has a Preferences button too, as on Windows and Linux; **Settings...** in the app menu is still there ([#10](https://github.com/svetzal/r64u/issues/10))
+- In a narrow window, a long device name in the toolbar is shortened to keep the connection status in view; point at the name to read all of it ([#10](https://github.com/svetzal/r64u/issues/10))
+
 ### Fixed
 - The drives on the Explore screen show a disk that was mounted or ejected outside r64u, such as from the Ultimate's own menu, within a few seconds, so it can be ejected from r64u; before, they stayed as they were until you clicked Refresh ([#8](https://github.com/svetzal/r64u/issues/8))
 

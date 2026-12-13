@@ -8,6 +8,7 @@
  * - setConnected(true/false) updates status label text
  * - setConnected(false) hides hostname and firmware labels
  * - setHostname() shows label only when connected and non-empty
+ * - A long hostname can shrink, with the full name in its tooltip; a short one cannot
  * - setFirmwareVersion() formats text and shows only when connected
  * - setConnecting(true) shows "Connecting…" and hides hostname/firmware
  * - The LED sits to the left of the status text
@@ -216,6 +217,27 @@ private slots:
         }
         // Not visible when not connected — also acceptable to not find it
         QVERIFY(true);
+    }
+
+    /// The toolbar keeps its buttons by taking the space from a long name (#10).
+    void testSetHostname_longNameCanShrink_andIsStillToldInFull()
+    {
+        ConnectionStatusWidget widget;
+        widget.setConnected(true);
+        widget.setHostname("C64-Ultimate-464436");
+
+        QVERIFY(widget.minimumSizeHint().width() < widget.sizeHint().width());
+        QCOMPARE(labelWithText(widget, "C64-Ultimate-464436")->toolTip(),
+                 QString("C64-Ultimate-464436"));
+    }
+
+    void testSetHostname_shortNameKeepsItsWidth()
+    {
+        ConnectionStatusWidget widget;
+        widget.setConnected(true);
+        widget.setHostname("c64u");
+
+        QCOMPARE(widget.minimumSizeHint().width(), widget.sizeHint().width());
     }
 
     void testSetFirmwareVersion_setsFormattedText()

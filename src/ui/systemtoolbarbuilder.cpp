@@ -106,14 +106,12 @@ SystemToolBarResult SystemToolBarBuilder::build(QMainWindow *window, QToolBar *t
     result.powerOffAction->setToolTip(QMainWindow::tr("Power off the Ultimate device"));
     markAsDangerAction(toolBar, result.powerOffAction);
 
-    // Preferences: the caller wires it, and on macOS the app menu already carries it
-    result.prefsAction =
-        new QAction(pixelicons::icon(Icon::Preferences), QMainWindow::tr("Preferences"), window);
-    result.prefsAction->setToolTip(QMainWindow::tr("Open preferences dialog"));
-#ifndef Q_OS_MACOS
     toolBar->addSeparator();
-    toolBar->addAction(result.prefsAction);
-#endif
+
+    // Preferences, also on macOS, whose app menu has it too (the caller wires it)
+    result.prefsAction =
+        toolBar->addAction(pixelicons::icon(Icon::Preferences), QMainWindow::tr("Preferences"));
+    result.prefsAction->setToolTip(QMainWindow::tr("Open preferences dialog"));
 
     // Spacer to push connection status to the right
     auto *spacer = new QWidget();
