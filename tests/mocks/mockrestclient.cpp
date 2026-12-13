@@ -62,6 +62,7 @@ void MockRestClient::mockReset()
 {
     getInfoCalls_ = 0;
     getDrivesCalls_ = 0;
+    checkDrivesCalls_ = 0;
     writeMemCalls_ = 0;
     typeTextCalls_ = 0;
     resetMachineCalls_ = 0;

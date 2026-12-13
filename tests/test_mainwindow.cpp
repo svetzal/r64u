@@ -13,6 +13,7 @@
 #include "ui/configpanel.h"
 #include "ui/connectionstatuswidget.h"
 #include "ui/connectionuicontroller.h"
+#include "ui/drivestatuswidget.h"
 #include "ui/explorepanel.h"
 #include "ui/filedetailspanel.h"
 #include "ui/panelcoordinator.h"
@@ -33,6 +34,7 @@
 #include <QTabWidget>
 #include <QTimer>
 #include <QToolBar>
+#include <QToolButton>
 #include <QTreeView>
 #include <QtTest>
 
@@ -160,6 +162,27 @@ class TestMainWindow : public QObject
             }
         }
         return nullptr;
+    }
+
+    /// Connects the window's device without a network: both protocols just say they are there.
+    static void answerConnectionAttempt(DeviceConnectionManager &connection)
+    {
+        emit connection.restClient()->infoReceived(DeviceInfo());
+        emit connection.ftpClient()->connected();
+    }
+
+    static QList<DriveInfo> driveAHolding(const QString &imageFile)
+    {
+        DriveInfo drive;
+        drive.name = "a";
+        drive.imageFile = imageFile;
+        return {drive};
+    }
+
+    static bool canEjectDriveA(MainWindow &window)
+    {
+        const auto drives = window.findChild<ExplorePanel *>()->findChildren<DriveStatusWidget *>();
+        return drives.first()->findChild<QToolButton *>()->isEnabled();
     }
 
     /// A window/state saved by an earlier r64u (QMainWindow::saveState version
@@ -556,6 +579,85 @@ private slots:
 
         QCOMPARE(errorSpy.count(), 1);
         QCOMPARE(explore->currentDirectory(), QString("/USB0/MUSIC"));
+    }
+
+    // =========================================================================
+    // Drives — the Explore panel follows the device
+    // =========================================================================
+
+    void testDrives_areWatchedOnlyWhileTheExploreTabShows()
+    {
+        MainWindow window;
+        auto *connection = window.findChild<DeviceConnectionManager *>();
+        auto *tabs = window.findChild<QTabWidget *>();
+        const auto *timer = connection->findChild<QTimer *>(QStringLiteral("DriveCheckTimer"));
+        QVERIFY(timer != nullptr);
+        connection->setHost("127.0.0.1");
+        connection->connectToDevice();
+        answerConnectionAttempt(*connection);
+        QVERIFY(connection->isConnected());
+        QVERIFY(!timer->isActive());
+
+        window.show();
+        QVERIFY(timer->isActive());
+
+        tabs->setCurrentIndex(1);
+        QVERIFY(!timer->isActive());
+        tabs->setCurrentIndex(0);
+        QVERIFY(timer->isActive());
+
+        window.setWindowState(Qt::WindowMinimized);
+        QVERIFY(!timer->isActive());
+        window.setWindowState(Qt::WindowNoState);
+        QVERIFY(timer->isActive());
+
+        window.hide();
+        QVERIFY(!timer->isActive());
+    }
+
+    void testDrives_changedOutsideR64u_updateThePanelWithoutAMessage()
+    {
+        MainWindow window;
+        auto *connection = window.findChild<DeviceConnectionManager *>();
+        connection->setHost("127.0.0.1");
+        connection->connectToDevice();
+        answerConnectionAttempt(*connection);
+        emit connection->restClient()->drivesReceived(driveAHolding(QString()));
+        QVERIFY(!canEjectDriveA(window));
+        QSignalSpy messages(window.findChild<StatusMessageService *>(),
+                            &StatusMessageService::displayMessage);
+
+        emit connection->restClient()->drivesChecked(driveAHolding("game.d64"));
+        QVERIFY(canEjectDriveA(window));
+
+        emit connection->restClient()->drivesChecked(driveAHolding(QString()));
+        QVERIFY(!canEjectDriveA(window));
+        QCOMPARE(messages.count(), 0);
+    }
+
+    void testDrives_panelFollowsTheConnection()
+    {
+        MainWindow window;
+        auto *connection = window.findChild<DeviceConnectionManager *>();
+        connection->setHost("127.0.0.1");
+        connection->connectToDevice();
+        answerConnectionAttempt(*connection);
+        emit connection->restClient()->drivesReceived(driveAHolding("game.d64"));
+        QVERIFY(canEjectDriveA(window));
+
+        emit connection->ftpClient()->disconnected();
+        QVERIFY(!connection->isConnected());
+        QVERIFY(!canEjectDriveA(window));
+
+        // The disk is still there, so nothing but the new connection tells the panel
+        QVERIFY(QMetaObject::invokeMethod(connection, "onReconnectTimer"));
+        answerConnectionAttempt(*connection);
+        QVERIFY(connection->isConnected());
+        emit connection->restClient()->drivesChecked(driveAHolding("game.d64"));
+        QVERIFY(canEjectDriveA(window));
+
+        connection->disconnectFromDevice();
+        QVERIFY(!canEjectDriveA(window));
     }
 
     // =========================================================================

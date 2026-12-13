@@ -9,15 +9,71 @@
  * - Reconnection timer behavior
  * - Error handling during each state
  * - Guard conditions on connectToDevice() and disconnectFromDevice()
+ * - Watching the drives for changes made outside r64u
  */
 
+#include "fakes/fakerestdevice.h"
+#include "fakes/firetimer.h"
 #include "mocks/mockftpclient.h"
 #include "mocks/mockrestclient.h"
+#include "services/c64urestclient.h"
 #include "services/deviceconnectionmanager.h"
 #include "services/ierroremitter.h"
 
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
 #include <QSignalSpy>
+#include <QTimer>
 #include <QtTest>
+
+#include <memory>
+
+using ConnectionState = DeviceConnectionManager::ConnectionState;
+
+namespace {
+
+QList<DriveInfo> driveAHolding(const QString &imageFile)
+{
+    DriveInfo drive;
+    drive.name = "a";
+    drive.enabled = true;
+    drive.imageFile = imageFile;
+    return {drive};
+}
+
+/// A connection whose device is simulated, with a timer that fires when told to.
+struct DriveWatch
+{
+    void connectDevice()
+    {
+        connection.connectToDevice();
+        rest->mockEmitInfoReceived(DeviceInfo());
+        ftp->mockSetConnected(true);
+    }
+
+    [[nodiscard]] QTimer *timer() const
+    {
+        return connection.findChild<QTimer *>(QStringLiteral("DriveCheckTimer"));
+    }
+
+    /// Lets the time between two checks pass, if any are due.
+    void letIntervalPass() const
+    {
+        [[maybe_unused]] const bool due = fireTimer(connection, "DriveCheckTimer");
+    }
+
+    DriveWatch()
+    {
+        connection.setHost("192.168.1.64");
+        connection.setAutoReconnect(false);
+    }
+
+    MockRestClient *rest = new MockRestClient();
+    MockFtpClient *ftp = new MockFtpClient();
+    DeviceConnectionManager connection{rest, ftp};
+};
+
+}  // namespace
 
 class TestDeviceConnectionManager : public QObject
 {
@@ -513,6 +569,155 @@ private slots:
         QCOMPARE(conn->driveInfo().count(), 1);
         QCOMPARE(conn->driveInfo().first().name, QString("A"));
         QCOMPARE(drivesSpy.count(), 1);
+    }
+
+    // === Changes to the drives made outside r64u ===
+
+    void testWatchingDrives_checksAtOnceAndThenEveryFewSeconds()
+    {
+        DriveWatch f;
+        f.connectDevice();
+        f.letIntervalPass();
+        QCOMPARE(f.rest->mockCheckDrivesCallCount(), 0);
+
+        f.connection.setWatchingDrives(true);
+        QCOMPARE(f.rest->mockCheckDrivesCallCount(), 1);
+        QCOMPARE(f.timer()->intervalAsDuration(), DeviceConnectionManager::DriveCheckInterval);
+        QVERIFY(!f.timer()->isSingleShot());
+        f.letIntervalPass();
+        QCOMPARE(f.rest->mockCheckDrivesCallCount(), 2);
+
+        f.connection.setWatchingDrives(false);
+        f.letIntervalPass();
+        QCOMPARE(f.rest->mockCheckDrivesCallCount(), 2);
+
+        f.connection.setWatchingDrives(true);
+        QCOMPARE(f.rest->mockCheckDrivesCallCount(), 3);
+    }
+
+    void testWatchingDrives_checksOnlyWhileConnected()
+    {
+        DriveWatch f;
+        f.connection.setWatchingDrives(true);
+        f.letIntervalPass();
+        f.connection.connectToDevice();
+        f.letIntervalPass();
+        QCOMPARE(f.rest->mockCheckDrivesCallCount(), 0);
+        f.connection.disconnectFromDevice();
+
+        f.connectDevice();
+        f.letIntervalPass();
+        QCOMPARE(f.rest->mockCheckDrivesCallCount(), 1);
+
+        f.connection.disconnectFromDevice();
+        f.letIntervalPass();
+        QCOMPARE(f.rest->mockCheckDrivesCallCount(), 1);
+
+        f.connectDevice();
+        f.letIntervalPass();
+        QCOMPARE(f.rest->mockCheckDrivesCallCount(), 2);
+    }
+
+    void testWatchingDrives_pausesWhileReconnecting()
+    {
+        DriveWatch f;
+        f.connection.setAutoReconnect(true);
+        f.connection.setWatchingDrives(true);
+        f.connectDevice();
+        QVERIFY(f.timer()->isActive());
+
+        f.rest->mockEmitConnectionError("Connection reset");
+
+        QCOMPARE(f.connection.state(), ConnectionState::Reconnecting);
+        QVERIFY(!f.timer()->isActive());
+    }
+
+    void testDrivesChecked_tellsOnlyOfChanges()
+    {
+        DriveWatch f;
+        f.connectDevice();
+        f.rest->mockEmitDrivesReceived(driveAHolding("game.d64"));
+        QSignalSpy updated(&f.connection, &DeviceConnectionManager::driveInfoUpdated);
+
+        f.rest->mockEmitDrivesChecked(driveAHolding("game.d64"));
+        QCOMPARE(updated.count(), 0);
+
+        f.rest->mockEmitDrivesChecked(driveAHolding(QString()));
+        QCOMPARE(updated.count(), 1);
+        QCOMPARE(f.connection.driveInfo().first().imageFile, QString());
+    }
+
+    void testDrivesChecked_afterDisconnect_isIgnored()
+    {
+        DriveWatch f;
+        f.connectDevice();
+        f.connection.disconnectFromDevice();
+        QSignalSpy updated(&f.connection, &DeviceConnectionManager::driveInfoUpdated);
+
+        f.rest->mockEmitDrivesChecked(driveAHolding("game.d64"));
+
+        QCOMPARE(updated.count(), 0);
+        QVERIFY(f.connection.driveInfo().isEmpty());
+    }
+
+    void testConnect_forgetsTheDrivesOfTheLastDevice()
+    {
+        DriveWatch f;
+        f.connectDevice();
+        f.rest->mockEmitDrivesReceived(driveAHolding("game.d64"));
+        f.connection.setAutoReconnect(true);
+        f.rest->mockEmitConnectionError("Host is down");
+        f.connection.setAutoReconnect(false);
+        QVERIFY(QMetaObject::invokeMethod(&f.connection, "onReconnectTimer"));
+        f.rest->mockEmitConnectionError("Host is down");
+        QCOMPARE(f.connection.state(), ConnectionState::Disconnected);
+
+        f.connection.setHost("192.168.1.65");
+        f.connectDevice();
+
+        QVERIFY(f.connection.driveInfo().isEmpty());
+    }
+
+    void testFailedDriveCheck_leavesTheConnectionAloneAndSaysNothing_data()
+    {
+        QTest::addColumn<bool>("reachable");
+        QTest::newRow("HTTP error") << true;
+        QTest::newRow("connection refused") << false;
+    }
+
+    void testFailedDriveCheck_leavesTheConnectionAloneAndSaysNothing()
+    {
+        QFETCH(bool, reachable);
+        auto device = std::make_unique<FakeRestDevice>();
+        device->setAnswer("200 OK", R"({"drives":[{"a":{"image_file":"game.d64"}}],"errors":[]})");
+        auto *rest = new C64URestClient();
+        auto *ftp = new MockFtpClient();
+        DeviceConnectionManager connection(rest, ftp);
+        connection.setHost(device->url());
+        connection.connectToDevice();
+        ftp->mockSetConnected(true);
+        QTRY_COMPARE(connection.driveInfo().size(), 1);
+        QCOMPARE(connection.state(), ConnectionState::Connected);
+
+        device->setAnswer("500 Internal Server Error", R"({"errors":["no"]})");
+        if (!reachable) {
+            device.reset();
+        }
+        QSignalSpy finished(rest->findChild<QNetworkAccessManager *>(),
+                            &QNetworkAccessManager::finished);
+        QSignalSpy errors(&connection, &IErrorEmitter::errorReported);
+        QSignalSpy restErrors(rest, &IErrorEmitter::errorReported);
+        QSignalSpy states(&connection, &DeviceConnectionManager::stateChanged);
+        QSignalSpy updated(&connection, &DeviceConnectionManager::driveInfoUpdated);
+
+        connection.setWatchingDrives(true);
+
+        QTRY_COMPARE(finished.count(), 1);
+        QCOMPARE(connection.state(), ConnectionState::Connected);
+        QCOMPARE(states.count(), 0);
+        QCOMPARE(errors.count(), 0);
+        QCOMPARE(restErrors.count(), 0);
+        QCOMPARE(updated.count(), 0);
     }
 
     // === Multiple Connect/Disconnect Cycles ===

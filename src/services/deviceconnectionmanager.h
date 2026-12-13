@@ -7,6 +7,8 @@
 
 #include <QTimer>
 
+#include <chrono>
+
 /**
  * @brief High-level connection manager for Ultimate 64/II+ devices.
  *
@@ -40,6 +42,9 @@ class DeviceConnectionManager : public IErrorEmitter
 public:
     enum class ConnectionState { Disconnected, Connecting, Connected, Reconnecting };
     Q_ENUM(ConnectionState)
+
+    /// Time between looks at the drives while they are watched.
+    static constexpr std::chrono::milliseconds DriveCheckInterval{3000};
 
     explicit DeviceConnectionManager(QObject *parent = nullptr);
 
@@ -87,6 +92,15 @@ public:
 
     [[nodiscard]] IRestClient *restClient() { return restClient_; }
     [[nodiscard]] IFtpClient *ftpClient() { return ftpClient_; }
+
+    /**
+     * @brief Says whether anyone is looking at the drives, so that changes made elsewhere matter.
+     *
+     * While they are watched and the device is connected, it is asked for its drives every
+     * DriveCheckInterval, and at once when watching starts. driveInfoUpdated() follows only if they
+     * changed, and a check that fails goes unmentioned.
+     */
+    void setWatchingDrives(bool watching);
 
 public slots:
     void connectToDevice();
@@ -143,6 +157,9 @@ private:
      */
     [[nodiscard]] static bool isValidTransition(ConnectionState from, ConnectionState to);
 
+    void onDrivesChecked(const QList<DriveInfo> &drives);
+    void updateDriveCheckTimer();
+
     void resetProtocolFlags();
     void checkBothConnected();
     void startReconnect();
@@ -168,6 +185,10 @@ private:
     static constexpr int MaxReconnectAttempts = 5;
     static constexpr int ReconnectIntervalMs = 3000;
     QTimer *reconnectTimer_ = nullptr;
+
+    // Looking for drive changes made outside r64u
+    bool watchingDrives_ = false;
+    QTimer *driveCheckTimer_ = nullptr;
 
     // Cached device info
     DeviceInfo deviceInfo_;

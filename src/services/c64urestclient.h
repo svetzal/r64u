@@ -45,6 +45,8 @@ public:
     static constexpr int RequestTimeoutMs = 15000;
     /// Timeout for key presses, which are of no use when late
     static constexpr int InputTimeoutMs = 3000;
+    /// Timeout for a quiet look at the drives, which is soon repeated anyway
+    static constexpr int DriveCheckTimeoutMs = 3000;
 
     explicit C64URestClient(QObject *parent = nullptr);
     ~C64URestClient() override;
@@ -64,6 +66,7 @@ public:
     void runCrt(const QString &filePath) override;
 
     void getDrives() override;
+    void checkDrives() override;
     void mountImage(const QString &drive, const QString &imagePath,
                     const QString &mode = "readwrite") override;
     void unmountImage(const QString &drive) override;
@@ -146,6 +149,7 @@ private:
     void sendStreamRequest(const StreamRequest &request, const QString &action);
     void onStreamReplyFinished(const StreamRequest &request, QNetworkReply *reply);
     void onInputReplyFinished(QNetworkReply *reply);
+    void onDriveCheckFinished(QNetworkReply *reply);
 
     /// As readReply(), but puts a timeout in plain words.
     [[nodiscard]] static QString readTimedReply(QNetworkReply *reply);

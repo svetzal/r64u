@@ -76,10 +76,15 @@ private slots:
 
 protected:
     void showEvent(QShowEvent *event) override;
+    void hideEvent(QHideEvent *event) override;
+    /// Notices when the window that holds this panel is minimized or restored.
+    bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
     void setupUi();
     void setupConnections();
+    /// Follows the drives for changes made elsewhere only while the user can see them.
+    void updateDriveWatch();
 
     // Dependencies (not owned)
     DeviceConnectionManager *deviceConnection_ = nullptr;

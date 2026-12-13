@@ -38,6 +38,7 @@ public:
     void getVersion() override {}
     void getInfo() override;
     void getDrives() override;
+    void checkDrives() override { ++checkDrivesCalls_; }
 
     // IRestClient interface - content playback (no-op stubs)
     void playSid(const QString &, int = -1) override {}
@@ -119,6 +120,7 @@ public:
     /// @{
     void mockEmitInfoReceived(const DeviceInfo &info);
     void mockEmitDrivesReceived(const QList<DriveInfo> &drives);
+    void mockEmitDrivesChecked(const QList<DriveInfo> &drives) { emit drivesChecked(drives); }
     void mockEmitConnectionError(const QString &error);
     void mockEmitOperationFailed(const QString &operation, const QString &error);
     void mockEmitConfigsUpdated();
@@ -145,6 +147,7 @@ public:
 
     [[nodiscard]] int mockGetInfoCallCount() const { return getInfoCalls_; }
     [[nodiscard]] int mockGetDrivesCallCount() const { return getDrivesCalls_; }
+    [[nodiscard]] int mockCheckDrivesCallCount() const { return checkDrivesCalls_; }
     [[nodiscard]] int mockGetWriteMemCallCount() const { return writeMemCalls_; }
     [[nodiscard]] int mockGetTypeTextCallCount() const { return typeTextCalls_; }
     [[nodiscard]] QString mockLastWriteMemAddress() const { return lastWriteMemAddress_; }
@@ -173,6 +176,7 @@ private:
     QString password_;
     int getInfoCalls_ = 0;
     int getDrivesCalls_ = 0;
+    int checkDrivesCalls_ = 0;
     int writeMemCalls_ = 0;
     int typeTextCalls_ = 0;
     int resetMachineCalls_ = 0;

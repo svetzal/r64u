@@ -4,14 +4,17 @@
 #include <QByteArray>
 #include <QByteArrayList>
 #include <QHostAddress>
+#include <QList>
 #include <QObject>
 #include <QTcpServer>
 #include <QTcpSocket>
 
+#include <utility>
+
 /**
  * @brief Stands in for a device's REST API on an ephemeral localhost port.
  *
- * Records each request and gives every request the same canned answer.
+ * Records each request and gives every request the same canned answer, at once or when told to.
  */
 class FakeRestDevice : public QObject
 {
@@ -35,6 +38,20 @@ public:
     {
         status_ = status;
         body_ = body;
+    }
+
+    /// Keeps requests waiting until releaseAnswers().
+    void holdAnswers() { holding_ = true; }
+
+    /// Answers the requests that wait, in the order they came, and later ones at once.
+    void releaseAnswers()
+    {
+        holding_ = false;
+        for (QTcpSocket *socket : std::exchange(waiting_, {})) {
+            if (socket->state() == QAbstractSocket::ConnectedState) {
+                sendAnswer(socket);
+            }
+        }
     }
 
     /// The request lines received, e.g. "PUT /v1/streams/video:stop HTTP/1.1".
@@ -74,6 +91,15 @@ private:
         lastHead_ = head;
         lastBody_ = body;
         requestLines_ << head.left(head.indexOf("\r\n"));
+        if (holding_) {
+            waiting_ << socket;
+        } else {
+            sendAnswer(socket);
+        }
+    }
+
+    void sendAnswer(QTcpSocket *socket)
+    {
         socket->write("HTTP/1.1 " + status_ + "\r\nContent-Type: application/json\r\n" +
                       "Content-Length: " + QByteArray::number(body_.size()) +
                       "\r\nConnection: close\r\n\r\n" + body_);
@@ -86,6 +112,8 @@ private:
     QByteArrayList requestLines_;
     QByteArray lastHead_;
     QByteArray lastBody_;
+    bool holding_ = false;
+    QList<QTcpSocket *> waiting_;
 };
 
 #endif  // FAKERESTDEVICE_H

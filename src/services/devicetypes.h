@@ -7,6 +7,8 @@
 #include <QStringList>
 #include <QVariant>
 
+#include <tuple>
+
 /**
  * @brief The data streams the device can send to this computer.
  */
@@ -57,6 +59,16 @@ struct DriveInfo
     QString imageFile;     ///< Filename of mounted disk image
     QString imagePath;     ///< Full path to mounted image
     QString lastError;     ///< Last error message, if any
+
+    bool operator==(const DriveInfo &other) const
+    {
+        const auto fields = [](const DriveInfo &drive) {
+            return std::tie(drive.name, drive.enabled, drive.busId, drive.type, drive.rom,
+                            drive.imageFile, drive.imagePath, drive.lastError);
+        };
+        return fields(*this) == fields(other);
+    }
+    bool operator!=(const DriveInfo &other) const { return !(*this == other); }
 };
 
 #endif  // DEVICETYPES_H

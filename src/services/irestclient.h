@@ -62,6 +62,16 @@ public:
     virtual void getDrives() = 0;
 
     /**
+     * @brief Looks quietly whether the drives have changed, for checks the user did not ask for.
+     *
+     * Answered by drivesChecked() or, when it fails, not at all: no other signal is emitted.
+     * Does nothing while an earlier check is unanswered. A check still unanswered when the
+     * drives are asked for with getDrives(), a disk is mounted or ejected, or the host is set
+     * is dropped, because its answer may be out of date.
+     */
+    virtual void checkDrives() = 0;
+
+    /**
      * @brief Mounts a disk image on a drive.
      * @param drive Drive identifier (e.g., "A").
      * @param imagePath Path to the disk image.
@@ -174,6 +184,10 @@ signals:
     void versionReceived(const QString &version);
     void infoReceived(const DeviceInfo &info);
     void drivesReceived(const QList<DriveInfo> &drives);
+
+    /// Emitted when a checkDrives() succeeded, whether or not anything changed.
+    void drivesChecked(const QList<DriveInfo> &drives);
+
     void fileInfoReceived(const QString &path, qint64 size, const QString &extension);
     void configCategoriesReceived(const QStringList &categories);
 

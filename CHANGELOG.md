@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- The drives on the Explore screen show a disk that was mounted or ejected outside r64u, such as from the Ultimate's own menu, within a few seconds, so it can be ejected from r64u; before, they stayed as they were until you clicked Refresh ([#8](https://github.com/svetzal/r64u/issues/8))
+
 ## [0.14.0] - 2026-12-12
 
 ### Added

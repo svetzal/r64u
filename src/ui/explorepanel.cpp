@@ -299,7 +299,28 @@ void ExplorePanel::refreshIfStale()
 void ExplorePanel::showEvent(QShowEvent *event)
 {
     QWidget::showEvent(event);
+    window()->installEventFilter(this);
     refreshIfStale();
+    updateDriveWatch();
+}
+
+void ExplorePanel::hideEvent(QHideEvent *event)
+{
+    QWidget::hideEvent(event);
+    updateDriveWatch();
+}
+
+bool ExplorePanel::eventFilter(QObject *watched, QEvent *event)
+{
+    if (watched == window() && event->type() == QEvent::WindowStateChange) {
+        updateDriveWatch();
+    }
+    return QWidget::eventFilter(watched, event);
+}
+
+void ExplorePanel::updateDriveWatch()
+{
+    deviceConnection_->setWatchingDrives(isVisible() && !window()->isMinimized());
 }
 
 void ExplorePanel::updateDriveInfo()
@@ -408,6 +429,7 @@ void ExplorePanel::onConnectionStateChanged()
     if (!canOperate && fileDetailsPanel_) {
         fileDetailsPanel_->clear();
     }
+    updateDriveInfo();
 }
 
 QString ExplorePanel::selectedPath() const

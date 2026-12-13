@@ -14,7 +14,7 @@ DeviceConnectionManager::DeviceConnectionManager(QObject *parent)
 DeviceConnectionManager::DeviceConnectionManager(IRestClient *restClient, IFtpClient *ftpClient,
                                                  QObject *parent)
     : IErrorEmitter(parent), restClient_(restClient), ftpClient_(ftpClient),
-      reconnectTimer_(new QTimer(this))
+      reconnectTimer_(new QTimer(this)), driveCheckTimer_(new QTimer(this))
 {
     restClient_->setParent(this);
     ftpClient_->setParent(this);
@@ -36,6 +36,14 @@ void DeviceConnectionManager::setupConnections()
     connect(ftpClient_, &IFtpClient::disconnected, this,
             &DeviceConnectionManager::onFtpDisconnected);
     connect(ftpClient_, &IFtpClient::error, this, &DeviceConnectionManager::onFtpError);
+
+    connect(restClient_, &IRestClient::drivesChecked, this,
+            &DeviceConnectionManager::onDrivesChecked);
+    driveCheckTimer_->setObjectName(QStringLiteral("DriveCheckTimer"));
+    driveCheckTimer_->setInterval(DriveCheckInterval);
+    connect(driveCheckTimer_, &QTimer::timeout, restClient_, &IRestClient::checkDrives);
+    connect(this, &DeviceConnectionManager::stateChanged, this,
+            &DeviceConnectionManager::updateDriveCheckTimer);
 
     reconnectTimer_->setSingleShot(true);
     connect(reconnectTimer_, &QTimer::timeout, this, &DeviceConnectionManager::onReconnectTimer);
@@ -148,6 +156,7 @@ void DeviceConnectionManager::connectToDevice()
     // Reset protocol flags atomically before starting connections
     resetProtocolFlags();
     connectingInProgress_ = true;
+    driveInfo_.clear();  // it may be another device this time
 
     // Start REST connection by fetching device info
     restClient_->getInfo();
@@ -209,6 +218,35 @@ void DeviceConnectionManager::onRestDrivesReceived(const QList<DriveInfo> &drive
 {
     driveInfo_ = drives;
     emit driveInfoUpdated(drives);
+}
+
+void DeviceConnectionManager::onDrivesChecked(const QList<DriveInfo> &drives)
+{
+    if (state_ == ConnectionState::Connected && drives != driveInfo_) {
+        onRestDrivesReceived(drives);
+    }
+}
+
+void DeviceConnectionManager::setWatchingDrives(bool watching)
+{
+    if (watchingDrives_ == watching) {
+        return;
+    }
+    watchingDrives_ = watching;
+    updateDriveCheckTimer();
+    if (driveCheckTimer_->isActive()) {
+        restClient_->checkDrives();
+    }
+}
+
+void DeviceConnectionManager::updateDriveCheckTimer()
+{
+    // Connecting asks for the drives anyway, so the first check can wait for the timer
+    if (watchingDrives_ && state_ == ConnectionState::Connected) {
+        driveCheckTimer_->start();
+    } else {
+        driveCheckTimer_->stop();
+    }
 }
 
 void DeviceConnectionManager::onRestConnectionError(const QString &error)

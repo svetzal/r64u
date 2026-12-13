@@ -1,14 +1,22 @@
 #include "fakes/fakerestdevice.h"
 
 #include <QJsonDocument>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
 #include <QSignalSpy>
 #include <QTcpServer>
 #include <QtTest>
 
 // Use angle brackets to force include path search order
+#include <functional>
 #include <services/c64urestclient.h>
 
 using Kind = c64inputcore::InputEvent::Kind;
+
+namespace {
+const QByteArray DriveAWithDisk =
+    R"({"drives":[{"a":{"enabled":true,"image_file":"game.d64"}}],"errors":[]})";
+}
 
 class TestC64URestClient : public QObject
 {
@@ -357,6 +365,178 @@ private slots:
 
         QTRY_COMPARE(sent.count(), 2);
         QVERIFY(device.lastHead().toLower().contains("x-password: right"));
+    }
+
+    // === Background drive checks ===
+
+    void testCheckDrives_reportsTheDrivesOnItsOwnSignal()
+    {
+        FakeRestDevice device;
+        device.setAnswer("200 OK", DriveAWithDisk);
+        client->setHost(device.url());
+        client->setPassword("secret");
+        QSignalSpy checked(client, &IRestClient::drivesChecked);
+        QSignalSpy received(client, &IRestClient::drivesReceived);
+
+        client->checkDrives();
+
+        QTRY_COMPARE(checked.count(), 1);
+        const auto drives = checked.first().first().value<QList<DriveInfo>>();
+        QCOMPARE(drives.size(), 1);
+        QCOMPARE(drives.first().imageFile, QString("game.d64"));
+        QCOMPARE(device.requestLines(), QByteArrayList{"GET /v1/drives HTTP/1.1"});
+        QVERIFY(device.lastHead().toLower().contains("x-password: secret"));
+        QCOMPARE(received.count(), 0);
+    }
+
+    void testCheckDrives_failure_isSilentAndDoesNotStopLaterChecks_data()
+    {
+        QTest::addColumn<QByteArray>("status");
+        QTest::addColumn<QByteArray>("body");
+        QTest::newRow("refused") << QByteArray("403 Forbidden")
+                                 << QByteArray(R"({"errors":["no"]})");
+        QTest::newRow("server error") << QByteArray("500 Internal Server Error") << QByteArray();
+        QTest::newRow("errors") << QByteArray("200 OK") << QByteArray(R"({"errors":["busy"]})");
+        QTest::newRow("not JSON") << QByteArray("200 OK") << QByteArray("<html>");
+        QTest::newRow("no drives") << QByteArray("200 OK") << QByteArray(R"({"errors":[]})");
+    }
+
+    void testCheckDrives_failure_isSilentAndDoesNotStopLaterChecks()
+    {
+        QFETCH(QByteArray, status);
+        QFETCH(QByteArray, body);
+        FakeRestDevice device;
+        device.setAnswer(status, body);
+        client->setHost(device.url());
+        QSignalSpy finished(client->findChild<QNetworkAccessManager *>(),
+                            &QNetworkAccessManager::finished);
+        QSignalSpy checked(client, &IRestClient::drivesChecked);
+        QSignalSpy failures(client, &IRestClient::operationFailed);
+        QSignalSpy connectionErrors(client, &IRestClient::connectionError);
+        QSignalSpy reports(client, &IErrorEmitter::errorReported);
+
+        client->checkDrives();
+
+        QTRY_COMPARE(finished.count(), 1);
+        QCOMPARE(checked.count(), 0);
+        QCOMPARE(failures.count(), 0);
+        QCOMPARE(connectionErrors.count(), 0);
+        QCOMPARE(reports.count(), 0);
+
+        device.setAnswer("200 OK", DriveAWithDisk);
+        client->checkDrives();
+        QTRY_COMPARE(checked.count(), 1);
+    }
+
+    void testCheckDrives_unreachableDevice_isSilent()
+    {
+        quint16 closedPort = 0;
+        {
+            QTcpServer probe;
+            QVERIFY(probe.listen(QHostAddress::LocalHost, 0));
+            closedPort = probe.serverPort();
+        }
+        client->setHost(QString("http://127.0.0.1:%1").arg(closedPort));
+        QSignalSpy finished(client->findChild<QNetworkAccessManager *>(),
+                            &QNetworkAccessManager::finished);
+        QSignalSpy connectionErrors(client, &IRestClient::connectionError);
+        QSignalSpy failures(client, &IRestClient::operationFailed);
+
+        client->checkDrives();
+
+        QTRY_COMPARE(finished.count(), 1);
+        QCOMPARE(connectionErrors.count(), 0);
+        QCOMPARE(failures.count(), 0);
+    }
+
+    void testGetDrives_failure_isStillReported()
+    {
+        FakeRestDevice device;
+        device.setAnswer("500 Internal Server Error", R"({"errors":["no"]})");
+        client->setHost(device.url());
+        QSignalSpy failures(client, &IRestClient::operationFailed);
+
+        client->getDrives();
+
+        QTRY_COMPARE(failures.count(), 1);
+        QCOMPARE(failures.first().first().toString(), QString("drives"));
+    }
+
+    void testCheckDrives_whileOneIsUnanswered_asksOnlyOnce()
+    {
+        FakeRestDevice device;
+        device.setAnswer("200 OK", DriveAWithDisk);
+        device.holdAnswers();
+        client->setHost(device.url());
+        QSignalSpy checked(client, &IRestClient::drivesChecked);
+        QSignalSpy versions(client, &IRestClient::versionReceived);
+
+        client->checkDrives();
+        client->checkDrives();
+        client->checkDrives();
+        client->getVersion();  // sent last, so any further check has arrived once it has
+        QTRY_VERIFY(device.requestLines().contains("GET /v1/version HTTP/1.1"));
+        device.releaseAnswers();
+
+        QTRY_COMPARE(versions.count(), 1);
+        QTRY_COMPARE(checked.count(), 1);
+        QCOMPARE(device.requestLines().count("GET /v1/drives HTTP/1.1"), 1);
+    }
+
+    void testCheckDrives_overtakenByNewerKnowledge_isDropped_data()
+    {
+        QTest::addColumn<std::function<void(IRestClient *)>>("act");
+        using Act = std::function<void(IRestClient *)>;
+        QTest::newRow("mount") << Act(
+            [](IRestClient *rest) { rest->mountImage("a", "/USB0/new.d64"); });
+        QTest::newRow("unmount") << Act([](IRestClient *rest) { rest->unmountImage("a"); });
+        QTest::newRow("explicit request") << Act([](IRestClient *rest) { rest->getDrives(); });
+    }
+
+    void testCheckDrives_overtakenByNewerKnowledge_isDropped()
+    {
+        QFETCH(std::function<void(IRestClient *)>, act);
+        FakeRestDevice device;
+        device.setAnswer("200 OK", DriveAWithDisk);
+        device.holdAnswers();
+        client->setHost(device.url());
+        QSignalSpy finished(client->findChild<QNetworkAccessManager *>(),
+                            &QNetworkAccessManager::finished);
+        QSignalSpy checked(client, &IRestClient::drivesChecked);
+        QSignalSpy failures(client, &IRestClient::operationFailed);
+        client->checkDrives();
+        QTRY_COMPARE(device.requestLines().size(), 1);
+
+        act(client);
+        QTRY_COMPARE(device.requestLines().size(), 2);
+        device.releaseAnswers();
+
+        QTRY_COMPARE(finished.count(), 2);
+        QCOMPARE(checked.count(), 0);
+        QCOMPARE(failures.count(), 0);
+    }
+
+    void testCheckDrives_afterHostChange_dropsTheAnswerOfThePreviousHost()
+    {
+        FakeRestDevice previous;
+        previous.setAnswer("200 OK", DriveAWithDisk);
+        previous.holdAnswers();
+        FakeRestDevice current;
+        current.setAnswer("200 OK", R"({"drives":[{"a":{"image_file":""}}],"errors":[]})");
+        client->setHost(previous.url());
+        QSignalSpy finished(client->findChild<QNetworkAccessManager *>(),
+                            &QNetworkAccessManager::finished);
+        QSignalSpy checked(client, &IRestClient::drivesChecked);
+        client->checkDrives();
+        QTRY_COMPARE(previous.requestLines().size(), 1);
+
+        client->setHost(current.url());
+        client->checkDrives();
+        previous.releaseAnswers();
+
+        QTRY_COMPARE(finished.count(), 2);
+        QCOMPARE(checked.count(), 1);
+        QCOMPARE(checked.first().first().value<QList<DriveInfo>>().first().imageFile, QString());
     }
 };
 

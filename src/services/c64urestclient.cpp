@@ -8,6 +8,13 @@
 #include <QTimer>
 #include <QUrlQuery>
 
+namespace {
+
+/// Marks a checkDrives() among the pending operations; never reported to anyone.
+constexpr QLatin1String DriveCheck("driveCheck");
+
+}  // namespace
+
 C64URestClient::C64URestClient(QObject *parent)
     : IRestClient(parent), networkManager_(new QNetworkAccessManager(this))
 {
@@ -19,6 +26,7 @@ C64URestClient::~C64URestClient() = default;
 
 void C64URestClient::setHost(const QString &host)
 {
+    abandonRequests(DriveCheck);
     host_ = host;
     // Remove trailing slash if present
     if (host_.endsWith('/')) {
@@ -142,11 +150,34 @@ void C64URestClient::runCrt(const QString &filePath)
 
 void C64URestClient::getDrives()
 {
+    abandonRequests(DriveCheck);
     sendGetRequest("/v1/drives", "drives");
+}
+
+void C64URestClient::checkDrives()
+{
+    if (!pendingOperations_.keys(DriveCheck).isEmpty()) {
+        return;
+    }
+    QNetworkRequest request = createRequest("/v1/drives");
+    request.setTransferTimeout(DriveCheckTimeoutMs);
+    pendingOperations_[networkManager_->get(request)] = DriveCheck;
+}
+
+void C64URestClient::onDriveCheckFinished(QNetworkReply *reply)
+{
+    QJsonObject json;
+    const QString error = readReply(reply, json);
+    if (!error.isEmpty() || !json["drives"].isArray()) {
+        qCDebug(LogDevice) << "REST drive check failed:" << error;
+        return;
+    }
+    emit drivesChecked(restresponse::parseDrivesResponse(json));
 }
 
 void C64URestClient::mountImage(const QString &drive, const QString &imagePath, const QString &mode)
 {
+    abandonRequests(DriveCheck);
     QString endpoint = "/v1/drives/" + drive + ":mount?image=" + QUrl::toPercentEncoding(imagePath);
     if (!mode.isEmpty()) {
         endpoint += "&mode=" + mode;
@@ -156,6 +187,7 @@ void C64URestClient::mountImage(const QString &drive, const QString &imagePath, 
 
 void C64URestClient::unmountImage(const QString &drive)
 {
+    abandonRequests(DriveCheck);
     QString endpoint = "/v1/drives/" + drive + ":remove";
     sendPutRequest(endpoint, "unmount");
 }
@@ -474,6 +506,11 @@ void C64URestClient::onReplyFinished(QNetworkReply *reply)
 
     QString operation = pendingOperations_.take(reply);
     if (operation.isEmpty()) {
+        return;
+    }
+
+    if (operation == DriveCheck) {
+        onDriveCheckFinished(reply);
         return;
     }
 
