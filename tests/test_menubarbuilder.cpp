@@ -130,6 +130,34 @@ private slots:
         QVERIFY(found);
     }
 
+    /// On macOS Qt moves menu items into the app menu by what their text looks like, unless
+    /// told their role. "Config Mode" looks like settings, and took the place of Preferences.
+    void testBuild_onlyTheAppMenusOwnItemsMayMoveThere()
+    {
+        QMainWindow window;
+        QTabWidget tabs;
+        MockRestClient rest;
+        StatusMessageService status;
+        SystemCommandController sysCtrl(&rest, &status);
+
+        menubar::Builder::build(&window, &sysCtrl, &tabs);
+
+        QMap<QString, QAction::MenuRole> roles;
+        for (const QAction *menuTitle : window.menuBar()->actions()) {
+            for (const QAction *action : menuTitle->menu()->actions()) {
+                if (!action->isSeparator() && action->menuRole() != QAction::NoRole) {
+                    roles.insert(action->text(), action->menuRole());
+                }
+            }
+        }
+        const QMap<QString, QAction::MenuRole> expected{
+            {"&Preferences...", QAction::PreferencesRole},
+            {"&Quit", QAction::QuitRole},
+            {"&About r64u", QAction::AboutRole},
+        };
+        QCOMPARE(roles, expected);
+    }
+
     void testModeActions_afterTabWidgetDestroyed_dropTheirTabConnections()
     {
         // MainWindow destroys its central widget (holding the tab widget) before

@@ -27,6 +27,7 @@ QAction *menubar::Builder::build(QMainWindow *window, SystemCommandController *s
 
     auto *prefsAction = fileMenu->addAction(QObject::tr("&Preferences..."));
     prefsAction->setShortcut(QKeySequence::Preferences);
+    prefsAction->setMenuRole(QAction::PreferencesRole);
     QObject::connect(prefsAction, &QAction::triggered, window,
                      [window]() { QMetaObject::invokeMethod(window, "onPreferences"); });
 
@@ -34,6 +35,7 @@ QAction *menubar::Builder::build(QMainWindow *window, SystemCommandController *s
 
     auto *quitAction = fileMenu->addAction(QObject::tr("&Quit"));
     quitAction->setShortcut(QKeySequence::Quit);
+    quitAction->setMenuRole(QAction::QuitRole);
     QObject::connect(quitAction, &QAction::triggered, window, &QMainWindow::close);
 
     // View menu
@@ -92,6 +94,7 @@ QAction *menubar::Builder::build(QMainWindow *window, SystemCommandController *s
     auto *helpMenu = window->menuBar()->addMenu(QObject::tr("&Help"));
 
     auto *aboutAction = helpMenu->addAction(QObject::tr("&About r64u"));
+    aboutAction->setMenuRole(QAction::AboutRole);
     QObject::connect(aboutAction, &QAction::triggered, window, [window]() {
         QMessageBox::about(window, QObject::tr("About r64u"),
                            QObject::tr("<h3>r64u</h3>"
@@ -100,6 +103,16 @@ QAction *menubar::Builder::build(QMainWindow *window, SystemCommandController *s
                                        "devices.</p>")
                                .arg(QStringLiteral(R64U_VERSION)));
     });
+
+    // Left to itself, Qt on macOS moves items into the app menu by what their text looks
+    // like, and "Config Mode" looks like settings
+    for (const QAction *menuTitle : window->menuBar()->actions()) {
+        for (QAction *action : menuTitle->menu()->actions()) {
+            if (action->menuRole() == QAction::TextHeuristicRole) {
+                action->setMenuRole(QAction::NoRole);
+            }
+        }
+    }
 
     return refreshAction;
 }

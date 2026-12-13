@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Held keys are let go on the C64 when the View screen loses the keyboard, streaming stops, the device disconnects or r64u quits
 
 ### Fixed
+- On a Mac, **Settings...** in the app menu opens Preferences; as "Preferences..." it led to the Config screen instead, and Config Mode was missing from the View menu
 - Fast typing in the View screen no longer loses keys
 - A key press that does not reach the C64 is reported once, instead of again for every key
 - A device that cannot be reached is reported in one message instead of two, and no longer again with every attempt to reconnect

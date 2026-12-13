@@ -45,7 +45,7 @@ Available for:
 ## Quick Start
 
 1. Download and run r64u
-2. Go to **File > Preferences** (or click Preferences in the toolbar)
+2. Open Preferences: on a Mac, **r64u > Settings...** in the menu bar; on Windows and Linux, **File > Preferences...** or the toolbar button
 3. Click **Find Devices...** and double-click your device, or type its IP address or hostname yourself
 4. Click **Test Connection** to verify connectivity
 5. Click **OK** to save (password is stored securely in your system keychain)
