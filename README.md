@@ -27,7 +27,7 @@ Available for:
 - **Transfer queue** with progress tracking for multiple file transfers
 - **Create folders** on the device
 - **Reset** the C64 machine
-- **Type and play from your own keyboard** while watching the C64 in the View screen ([see below](#using-your-keyboard-as-the-c64s))
+- **Type and play from your own keyboard** while watching the C64 in the View screen ([see below](#using-your-keyboard-as-the-c64s)), with the cursor keys [as a joystick](#playing-with-a-joystick) if you like
 - **Find devices** on your network, so you need not know their address, and follow your device when its address changes
 - **Test connection** to verify device connectivity before saving preferences
 - **Secure password storage** in the macOS Keychain, the Windows Credential Manager, or your Linux desktop's keyring (GNOME Keyring, KWallet or another Secret Service)
@@ -86,6 +86,21 @@ Type characters as usual; you get the character you typed, wherever it sits on a
 On a Mac, Command shortcuts stay with your Mac, and so do those with the Windows key on other computers. r64u's own shortcuts also come first.
 
 This needs a Commodore 64 Ultimate or Ultimate 64 with firmware that has the `machine:input` command (seen working on 1.2.1). With older firmware, and with the 1541 Ultimate cartridges, r64u falls back to typing characters one after another. That works in BASIC and programs like it, but not in most games, and without RESTORE, CTRL and the Commodore key.
+
+### Playing with a Joystick
+
+Turn on **Joystick** on the View toolbar to play games that want one. The badge on the picture then says "JOYSTICK 2" instead of "KEYS TO C64", and these keys work the stick:
+
+| Your keyboard | Joystick |
+|---------------|----------|
+| Cursor keys | Up, down, left and right; hold two for a diagonal |
+| Space | Fire |
+
+All other keys still type on the C64, for games that also want to know the number of players. Turn **Joystick** off to get the cursor keys and Space back.
+
+Most games use port 2. The arrow next to **Joystick** switches to port 1, and r64u remembers your choice. Turn on **Low latency** as well, or you will see what you do about a quarter of a second late.
+
+The joystick needs the same firmware as described above, and there is no substitute for it: if your device cannot do it, r64u says so and turns **Joystick** off again.
 
 ## Building from Source
 

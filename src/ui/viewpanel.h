@@ -1,6 +1,7 @@
 #ifndef VIEWPANEL_H
 #define VIEWPANEL_H
 
+#include "core/joystickcore.h"
 #include "core/playbackcore.h"
 #include "ui/ipanel.h"
 
@@ -10,7 +11,10 @@
 #include <QToolBar>
 #include <QWidget>
 
+#include <optional>
+
 class QAction;
+class QActionGroup;
 class QEvent;
 
 class DeviceConnectionManager;
@@ -107,6 +111,7 @@ private slots:
     void onStreamUnavailable(const QString &explanation);
     void onScalingModeChanged(int id);
     void onLowLatencyToggled(bool checked);
+    void onJoystickPortChosen(QAction *portAction);
     void onCaptureScreenshot();
     void onStartRecording();
     void onStopRecording();
@@ -123,6 +128,7 @@ private:
     enum class StreamState { Idle, Starting, Unavailable };
 
     void setupUi();
+    void setupJoystickAction();
     void setupStatsOverlay();
     void setupConnections();
     void disconnectFromServices();
@@ -130,6 +136,15 @@ private:
 
     /// Delays picture and sound alike, as @p mode says.
     void applyPlaybackMode(playbackcore::Mode mode);
+
+    /// Returns the port whose joystick the keys work, or nothing if they all type.
+    [[nodiscard]] std::optional<joystickcore::Port> activeJoystick() const;
+
+    /// Selects the port that the joystick is in while it is on.
+    void selectJoystickPort(joystickcore::Port port);
+
+    /// Has the keys do what the Joystick button and its menu say.
+    void applyJoystick();
     void updatePlaceholder();
     void setStreamStatusText(const QString &text);
     void refreshStreamStatusLabel();
@@ -159,11 +174,14 @@ private:
     QRadioButton *integerRadio_ = nullptr;
     QAction *statsAction_ = nullptr;
     QAction *lowLatencyAction_ = nullptr;
+    QAction *joystickAction_ = nullptr;
+    QActionGroup *joystickPortGroup_ = nullptr;  ///< Each action's data is a port number
     QAction *statusSeparator_ = nullptr;
     StreamingDiagnosticsWidget *diagnosticsWidget_ = nullptr;
 
     // Display state
     playbackcore::Mode playbackMode_ = playbackcore::Mode::Smooth;
+    joystickcore::Port joystickPort_ = joystickcore::DefaultPort;
     QString streamStatusText_;
     bool keyboardFocused_ = false;
     StreamState streamState_ = StreamState::Idle;

@@ -66,6 +66,9 @@ bool KeyboardInputService::handleKeyPress(QKeyEvent *event)
         sendPetscii(petscii);
         return true;
     }
+    if (pressJoystick(*event)) {
+        return true;
+    }
     if (event->isAutoRepeat()) {
         return true;
     }
@@ -74,31 +77,92 @@ bool KeyboardInputService::handleKeyPress(QKeyEvent *event)
     if (support_ == Support::Unknown && petscii != 0) {
         unconfirmed_.append(static_cast<char>(petscii));
     }
-    if (heldKeysUnknown_) {
-        heldKeysUnknown_ = false;
-        pending_ << InputEvent{};
-    }
+    startAfreshIfUnknown();
     enqueue(tracker_.press(hostkeycore::identify(hostKey), *stroke,
                            event->modifiers().testFlag(Qt::ShiftModifier)));
     return true;
 }
 
+bool KeyboardInputService::pressJoystick(const QKeyEvent &event)
+{
+    if (!joystickPort_) {
+        return false;
+    }
+    const hostkeycore::HostKey hostKey = toHostKey(event);
+    const auto input = hostkeycore::toJoystick(hostKey);
+    if (!input) {
+        return false;
+    }
+    if (!event.isAutoRepeat()) {
+        connectionEnded_ = false;
+        startAfreshIfUnknown();
+        enqueue(joystickTracker_.press(hostkeycore::identify(hostKey), *input));
+    }
+    return true;
+}
+
 void KeyboardInputService::handleKeyRelease(QKeyEvent *event)
 {
-    if (!event->isAutoRepeat()) {
-        enqueue(tracker_.release(hostkeycore::identify(toHostKey(*event))));
+    if (event->isAutoRepeat()) {
+        return;
     }
+    // Whichever of the two knows the key was the one it went down for
+    const quint64 hostKey = hostkeycore::identify(toHostKey(*event));
+    enqueue(tracker_.release(hostKey));
+    enqueue(joystickTracker_.release(hostKey));
+}
+
+void KeyboardInputService::setJoystickPort(std::optional<joystickcore::Port> port)
+{
+    if (restClient_) {
+        noticeHostChange();
+    }
+    if (port && support_ == Support::Absent) {
+        giveUpJoystick();
+        return;
+    }
+    if (port != joystickPort_) {
+        releaseAll();
+        joystickPort_ = port;
+    }
+}
+
+void KeyboardInputService::giveUpJoystick()
+{
+    joystickPort_.reset();
+    emit errorReported(ErrorCategory::Connection, ErrorSeverity::Warning,
+                       tr("Joystick not available"),
+                       tr("it needs a Commodore 64 Ultimate or Ultimate 64 with newer firmware. "
+                          "All keys type as before."));
+    emit joystickUnavailable();
 }
 
 void KeyboardInputService::releaseAll()
 {
     if (heldKeysUnknown_) {
-        heldKeysUnknown_ = false;
-        tracker_.clear();
-        enqueue({InputEvent{}});
+        forgetInput();
+        startAfreshIfUnknown();
+        sendNextBatch();
         return;
     }
-    enqueue(tracker_.releaseAll());
+    pending_ << tracker_.releaseAll();
+    enqueue(joystickTracker_.releaseAll());
+}
+
+void KeyboardInputService::startAfreshIfUnknown()
+{
+    if (heldKeysUnknown_) {
+        heldKeysUnknown_ = false;
+        pending_ << InputEvent{};
+    }
+}
+
+void KeyboardInputService::forgetInput()
+{
+    pending_.clear();
+    tracker_.clear();
+    joystickTracker_.clear();
+    joystickMoves_.clear();
 }
 
 void KeyboardInputService::endConnection()
@@ -126,11 +190,11 @@ void KeyboardInputService::noticeHostChange()
     beginConnection();
 
     // A request that presses nothing still goes to the device the keys were pressed on
-    pending_.clear();
-    if (!tracker_.isEmpty()) {
+    const bool holdsAnything = !tracker_.isEmpty() || joystickMoves_.holdsAnything();
+    forgetInput();
+    if (holdsAnything) {
         pending_ << InputEvent{};
     }
-    tracker_.clear();
     heldKeysUnknown_ = false;
 }
 
@@ -140,16 +204,38 @@ void KeyboardInputService::enqueue(const QList<InputEvent> &events)
     sendNextBatch();
 }
 
+void KeyboardInputService::enqueue(const QList<joystickcore::Move> &moves)
+{
+    if (joystickPort_) {
+        joystickMoves_.add(*joystickPort_, moves);
+    }
+    sendNextBatch();
+}
+
 void KeyboardInputService::sendNextBatch()
 {
-    if (requestInFlight_ || !gapElapsed_ || pending_.isEmpty()) {
+    if (requestInFlight_) {
         return;
     }
-    const QList<InputEvent> batch = c64inputcore::takeNextBatch(pending_);
+    QList<InputEvent> batch;
+    if (gapElapsed_) {
+        batch = c64inputcore::takeNextBatch(pending_);
+    }
+    const bool keysNeedGap = !c64inputcore::changesOnlyModifiers(batch);
+    if (c64inputcore::releasesAll(batch)) {
+        joystickMoves_.noteReleaseAll();
+    }
+    // A release of everything concerns the joystick too, so moves must not overtake it
+    if (!c64inputcore::releasesAll(pending_)) {
+        batch << joystickMoves_.takeNext();
+    }
+    if (batch.isEmpty()) {
+        return;
+    }
     requestInFlight_ = true;
     requestIsOutdated_ = false;
     requestPressesKeys_ = c64inputcore::pressesKeys(batch);
-    requestNeedsGap_ = !c64inputcore::changesOnlyModifiers(batch);
+    requestNeedsGap_ = keysNeedGap;
     restClient_->sendInputEvents(batch);
 }
 
@@ -160,6 +246,12 @@ bool KeyboardInputService::acceptAnswer()
         gapElapsed_ = false;
         schedule_(BatchGap, [this]() {
             gapElapsed_ = true;
+            sendNextBatch();
+        });
+    }
+    if (joystickMoves_.hasUnseen()) {
+        schedule_(JoystickGap, [this, request = joystickMoves_.latestRequest()]() {
+            joystickMoves_.noteSeen(request);
             sendNextBatch();
         });
     }
@@ -191,9 +283,8 @@ void KeyboardInputService::onEventsFailed(const QString &error)
     qCWarning(LogDevice) << "Key events did not reach the device:" << error;
 
     // What is waiting builds on key states that may never have come about
-    pending_.clear();
+    forgetInput();
     unconfirmed_.clear();
-    tracker_.clear();
     heldKeysUnknown_ = true;
 
     const bool isFarewell = connectionEnded_ && !requestPressesKeys_;
@@ -213,11 +304,13 @@ void KeyboardInputService::onEventsUnsupported()
     qCInfo(LogDevice) << "The device has no machine:input command;"
                       << "typing through the keyboard buffer instead";
     support_ = Support::Absent;
-    pending_.clear();
-    tracker_.clear();
+    forgetInput();
     heldKeysUnknown_ = false;
     typed_ += std::exchange(unconfirmed_, {});
     writeKeyboardBuffer();
+    if (joystickPort_) {
+        giveUpJoystick();
+    }
     becomeIdle();
 }
 

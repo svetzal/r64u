@@ -171,6 +171,17 @@ std::optional<KeyStroke> strokeForTyping(const HostKey &hostKey, Platform platfo
     return strokeForCharacter(keyCharacter);
 }
 
+/// Returns whether the key is part of a combination with Command, or the Windows key.
+bool belongsToHost(const HostKey &hostKey, Platform platform)
+{
+    const bool isMac = platform == Platform::MacOs;
+    const bool commandHeld =
+        hostKey.modifiers.testFlag(isMac ? Qt::ControlModifier : Qt::MetaModifier);
+    // QKeyEvent counts a modifier key as held while it goes down, and X11 may call Alt "Meta"
+    const bool isMaybeAlt = !isMac && hostKey.key == Qt::Key_Meta;
+    return commandHeld && !isMaybeAlt;
+}
+
 }  // namespace
 
 quint64 identify(const HostKey &hostKey)
@@ -195,12 +206,7 @@ quint64 identify(const HostKey &hostKey)
 
 std::optional<KeyStroke> toC64(const HostKey &hostKey, Platform platform)
 {
-    const bool isMac = platform == Platform::MacOs;
-    const bool commandHeld =
-        hostKey.modifiers.testFlag(isMac ? Qt::ControlModifier : Qt::MetaModifier);
-    // QKeyEvent counts a modifier key as held while it goes down, and X11 may call Alt "Meta"
-    const bool isMaybeAlt = !isMac && hostKey.key == Qt::Key_Meta;
-    if (commandHeld && !isMaybeAlt) {
+    if (belongsToHost(hostKey, platform)) {
         return std::nullopt;
     }
     if (const auto modifier = strokeForModifier(hostKey, platform)) {
@@ -213,6 +219,29 @@ std::optional<KeyStroke> toC64(const HostKey &hostKey, Platform platform)
         return makeStroke(QLatin1String(named->c64Key), named->shift);
     }
     return strokeForTyping(hostKey, platform);
+}
+
+std::optional<joystickcore::Input> toJoystick(const HostKey &hostKey, Platform platform)
+{
+    using joystickcore::Input;
+
+    if (belongsToHost(hostKey, platform)) {
+        return std::nullopt;
+    }
+    switch (hostKey.key) {
+    case Qt::Key_Up:
+        return Input::Up;
+    case Qt::Key_Down:
+        return Input::Down;
+    case Qt::Key_Left:
+        return Input::Left;
+    case Qt::Key_Right:
+        return Input::Right;
+    case Qt::Key_Space:
+        return Input::Fire;
+    default:
+        return std::nullopt;
+    }
 }
 
 }  // namespace hostkeycore

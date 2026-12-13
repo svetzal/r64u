@@ -350,9 +350,13 @@ private slots:
         for (int i = 0; i < 100; ++i) {
             pending << InputEvent{Kind::Release, QStringLiteral("cursor_left_right%1").arg(i)};
         }
-        const QList<InputEvent> batch = c64inputcore::takeNextBatch(pending);
+        QList<InputEvent> batch = c64inputcore::takeNextBatch(pending);
         QCOMPARE(batch.size(), c64inputcore::MaxBatchSize);
         QCOMPARE(pending.size(), 100 - c64inputcore::MaxBatchSize);
+        // The most that the joysticks can add: three parts in two ports, changing over
+        for (int i = 0; i < 12; ++i) {
+            batch << InputEvent{Kind::Release, QStringLiteral("right"), false, 2};
+        }
         QVERIFY(QJsonDocument(c64inputcore::toRequestBody(batch))
                     .toJson(QJsonDocument::Compact)
                     .size() < 4096);
@@ -364,6 +368,25 @@ private slots:
         QVERIFY(c64inputcore::pressesKeys(parseEvents("!restore")));
         QVERIFY(!c64inputcore::pressesKeys(parseEvents("-a release_all")));
         QVERIFY(!c64inputcore::pressesKeys({}));
+    }
+
+    void testReleasesAll()
+    {
+        QVERIFY(c64inputcore::releasesAll(parseEvents("release_all")));
+        QVERIFY(!c64inputcore::releasesAll(parseEvents("-a +b")));
+        QVERIFY(!c64inputcore::releasesAll({}));
+    }
+
+    void testToRequestBody_joystick()
+    {
+        const QList<InputEvent> events{{Kind::Release, "left", false, 1},
+                                       {Kind::Press, "fire", false, 2}};
+        const QByteArray expected = R"({"events":[
+            {"kind":"joystick","port":1,"inputs":["left"],"transition":"release"},
+            {"kind":"joystick","port":2,"inputs":["fire"],"transition":"press"}]})";
+        QCOMPARE(QJsonDocument(c64inputcore::toRequestBody(events)),
+                 QJsonDocument::fromJson(expected));
+        QVERIFY(c64inputcore::pressesKeys(events));
     }
 
     void testToRequestBody_everyKindOfEvent()

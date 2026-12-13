@@ -2,6 +2,7 @@
 #define HOSTKEYCORE_H
 
 #include "c64inputcore.h"
+#include "joystickcore.h"
 
 #include <QString>
 #include <Qt>
@@ -52,6 +53,14 @@ struct HostKey
  */
 [[nodiscard]] std::optional<c64inputcore::KeyStroke> toC64(const HostKey &hostKey,
                                                            Platform platform = ThisPlatform);
+
+/**
+ * @brief Returns what a key does while the keyboard works a joystick, or nothing if it still types.
+ *
+ * The cursor keys are the directions and Space is fire.
+ */
+[[nodiscard]] std::optional<joystickcore::Input> toJoystick(const HostKey &hostKey,
+                                                            Platform platform = ThisPlatform);
 
 }  // namespace hostkeycore
 

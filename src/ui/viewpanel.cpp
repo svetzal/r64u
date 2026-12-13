@@ -15,10 +15,13 @@
 #include "services/videostreamreceiverservice.h"
 #include "utils/logging.h"
 
+#include <QActionGroup>
 #include <QEvent>
 #include <QFileInfo>
 #include <QKeyEvent>
+#include <QMenu>
 #include <QSettings>
+#include <QToolButton>
 #include <QVBoxLayout>
 
 namespace {
@@ -59,6 +62,9 @@ void ViewPanel::disconnectFromServices()
         if (streamingService_->diagnostics()) {
             disconnect(streamingService_->diagnostics(), nullptr, this, nullptr);
             streamingService_->diagnostics()->setVideoPlayoutSource({});
+        }
+        if (streamingService_->keyboardInput()) {
+            disconnect(streamingService_->keyboardInput(), nullptr, this, nullptr);
         }
     }
     if (recordingService_) {
@@ -129,6 +135,8 @@ void ViewPanel::setupUi()
     // toggled(), because assistive technology changes the state without triggered()
     connect(lowLatencyAction_, &QAction::toggled, this, &ViewPanel::onLowLatencyToggled);
 
+    setupJoystickAction();
+
     statusSeparator_ = toolBar_->addSeparator();
 
     streamStatusLabel_ = new QLabel();
@@ -190,6 +198,35 @@ void ViewPanel::setupUi()
     updatePlaceholder();
 }
 
+void ViewPanel::setupJoystickAction()
+{
+    joystickAction_ =
+        toolBar_->addAction(pixelicons::icon(pixeliconcore::Icon::Joystick), tr("Joystick"));
+    joystickAction_->setCheckable(true);
+
+    auto *portMenu = new QMenu(this);
+    joystickPortGroup_ = new QActionGroup(this);
+    for (const auto port : {joystickcore::Port::One, joystickcore::Port::Two}) {
+        const int number = static_cast<int>(port);
+        const QString text =
+            port == joystickcore::DefaultPort ? tr("Port %1 (most games)") : tr("Port %1");
+        QAction *portAction = portMenu->addAction(text.arg(number));
+        portAction->setCheckable(true);
+        portAction->setData(number);
+        joystickPortGroup_->addAction(portAction);
+    }
+    connect(joystickPortGroup_, &QActionGroup::triggered, this, &ViewPanel::onJoystickPortChosen);
+
+    if (auto *button = qobject_cast<QToolButton *>(toolBar_->widgetForAction(joystickAction_))) {
+        button->setMenu(portMenu);
+        button->setPopupMode(QToolButton::MenuButtonPopup);
+        button->setAccessibleName(tr("Joystick"));
+        button->setFocusPolicy(Qt::TabFocus);  // as for low latency
+    }
+    connect(joystickAction_, &QAction::toggled, this, &ViewPanel::applyJoystick);
+    selectJoystickPort(joystickPort_);
+}
+
 void ViewPanel::setupStatsOverlay()
 {
     // The stats HUD floats over the video's top-left corner so toggling it
@@ -249,6 +286,11 @@ void ViewPanel::setFullScreenAction(QAction *action)
     }
     action->setIcon(pixelicons::icon(pixeliconcore::Icon::FullScreen));
     toolBar_->insertAction(statusSeparator_, action);
+
+    // Its icon speaks for itself, and the text would push the stream status off the toolbar
+    if (auto *button = qobject_cast<QToolButton *>(toolBar_->widgetForAction(action))) {
+        button->setToolButtonStyle(Qt::ToolButtonIconOnly);
+    }
 }
 
 void ViewPanel::focusVideoDisplay()
@@ -296,7 +338,9 @@ void ViewPanel::refreshStreamStatusLabel()
     }
     QString text = streamStatusText_;
     if (keyboardFocused_) {
-        text += tr(" \u00b7 keys to C64");
+        const auto joystick = activeJoystick();
+        text += joystick ? tr(" \u00b7 joystick %1").arg(static_cast<int>(*joystick))
+                         : tr(" \u00b7 keys to C64");
     }
     streamStatusLabel_->setText(text);
 }
@@ -341,6 +385,9 @@ void ViewPanel::setStreamingService(StreamingService *manager)
                 &KeyboardInputService::handleKeyRelease);
         connect(videoDisplayWidget_, &VideoDisplayWidget::keysAbandoned, keyboard,
                 &KeyboardInputService::releaseAll);
+        connect(keyboard, &KeyboardInputService::joystickUnavailable, this,
+                [this]() { joystickAction_->setChecked(false); });
+        keyboard->setJoystickPort(activeJoystick());
     }
 
     // Connect diagnostics service to widget
@@ -444,6 +491,9 @@ void ViewPanel::loadSettings()
 
     applyPlaybackMode(playbackcore::modeFromInt(
         settings.value("view/playbackMode", static_cast<int>(playbackcore::Mode::Smooth)).toInt()));
+
+    selectJoystickPort(joystickcore::portFromInt(
+        settings.value("view/joystickPort", static_cast<int>(joystickcore::DefaultPort)).toInt()));
 }
 
 void ViewPanel::saveSettings()
@@ -451,6 +501,7 @@ void ViewPanel::saveSettings()
     QSettings settings;
     settings.setValue("view/scalingMode", static_cast<int>(videoDisplayWidget_->scalingMode()));
     settings.setValue("view/playbackMode", static_cast<int>(playbackMode_));
+    settings.setValue("view/joystickPort", static_cast<int>(joystickPort_));
     if (diagnosticsWidget_) {
         settings.setValue("view/statsExpanded",
                           diagnosticsWidget_->displayMode() ==
@@ -591,6 +642,50 @@ void ViewPanel::applyPlaybackMode(playbackcore::Mode mode)
     videoDisplayWidget_->setPlaybackMode(mode);
     if (streamingService_) {
         streamingService_->setPlaybackMode(mode);
+    }
+}
+
+void ViewPanel::onJoystickPortChosen(QAction *portAction)
+{
+    selectJoystickPort(joystickcore::portFromInt(portAction->data().toInt()));
+
+    // Save immediately so preference is persisted
+    QSettings settings;
+    settings.setValue("view/joystickPort", static_cast<int>(joystickPort_));
+}
+
+void ViewPanel::selectJoystickPort(joystickcore::Port port)
+{
+    joystickPort_ = port;
+    for (QAction *portAction : joystickPortGroup_->actions()) {
+        portAction->setChecked(portAction->data().toInt() == static_cast<int>(port));
+    }
+    joystickAction_->setToolTip(
+        tr("On: the cursor keys move the joystick in port %1 and Space is fire.\n"
+           "All other keys still type on the C64.\n"
+           "Off: all keys type.\n"
+           "The arrow next to the button chooses the port.")
+            .arg(static_cast<int>(port)));
+    applyJoystick();
+}
+
+std::optional<joystickcore::Port> ViewPanel::activeJoystick() const
+{
+    if (!joystickAction_->isChecked()) {
+        return std::nullopt;
+    }
+    return joystickPort_;
+}
+
+void ViewPanel::applyJoystick()
+{
+    refreshStreamStatusLabel();
+    if (videoDisplayWidget_) {
+        videoDisplayWidget_->setJoystickPort(activeJoystick());
+    }
+    // Last, because the service may answer that there is no joystick
+    if (streamingService_ && streamingService_->keyboardInput()) {
+        streamingService_->keyboardInput()->setJoystickPort(activeJoystick());
     }
 }
 

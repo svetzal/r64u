@@ -7,7 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Play games with a joystick** - turn on **Joystick** on the View toolbar, and the cursor keys move the C64's joystick while Space fires; directions and fire can be held and combined, all other keys still type on the C64, and the picture says "JOYSTICK 2" instead of "KEYS TO C64" ([#9](https://github.com/svetzal/r64u/issues/9))
+- The arrow next to **Joystick** chooses port 2, which most games use, or port 1; r64u remembers the port, but starts with the joystick off, so that typing works as before
+- The joystick needs a Commodore 64 Ultimate or Ultimate 64 with firmware that has the `machine:input` command; with any other device r64u says so, and the keys type again
+
 ### Changed
+- The full screen button on the View toolbar is now an icon only, to make room for **Joystick**
 - On a Mac, the toolbar has a Preferences button too, as on Windows and Linux; **Settings...** in the app menu is still there ([#10](https://github.com/svetzal/r64u/issues/10))
 - In a narrow window, a long device name in the toolbar is shortened to keep the connection status in view; point at the name to read all of it ([#10](https://github.com/svetzal/r64u/issues/10))
 

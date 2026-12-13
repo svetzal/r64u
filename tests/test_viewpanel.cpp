@@ -13,6 +13,7 @@
  * - stopStreamingIfActive() stops only when active, no-op otherwise
  * - loadSettings() / saveSettings() round-trip
  * - the playback mode: default, persistence, effect on the display, accessibility
+ * - the joystick: off at launch, its port, persistence, what the status says
  * - the stats HUD overlays the video instead of pushing it down
  * - view/statsExpanded persists the HUD's expanded state
  * - setChromeHidden() hides the toolbar; the placeholder screen names the state
@@ -35,12 +36,15 @@
 
 #include <QAccessible>
 #include <QAction>
+#include <QLabel>
+#include <QMenu>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QToolBar>
 #include <QToolButton>
 #include <QtTest>
 
+#include <algorithm>
 #include <functional>
 #include <utility>
 
@@ -291,6 +295,123 @@ private slots:
     }
 
     // =========================================================================
+    // Joystick — on or off, and the port
+    // =========================================================================
+
+    static QToolButton *joystickButton(const ViewPanel &panel)
+    {
+        for (auto *button : panel.findChildren<QToolButton *>()) {
+            if (button->accessibleName() == QStringLiteral("Joystick")) {
+                return button;
+            }
+        }
+        return nullptr;
+    }
+
+    /// Returns the menu action for a port.
+    static QAction *portAction(const ViewPanel &panel, int port)
+    {
+        for (QAction *action : joystickButton(panel)->menu()->actions()) {
+            if (action->data().toInt() == port) {
+                return action;
+            }
+        }
+        return nullptr;
+    }
+
+    void testJoystick_isOffAndInPortTwoByDefault()
+    {
+        ViewPanel panel(connection_, makeErrorHandler());
+        panel.loadSettings();
+
+        auto *button = joystickButton(panel);
+        QVERIFY(button != nullptr);
+        QVERIFY(button->isCheckable());
+        QVERIFY(!button->isChecked());
+        QVERIFY(portAction(panel, 2)->isChecked());
+        QVERIFY(!portAction(panel, 1)->isChecked());
+        QVERIFY(button->toolTip().contains(QStringLiteral("cursor keys")));
+        QVERIFY(button->toolTip().contains(QStringLiteral("port 2")));
+        QVERIFY(button->toolTip().contains(QStringLiteral("Space")));
+    }
+
+    void testJoystick_portIsRememberedButNotThatItWasOn()
+    {
+        {
+            ViewPanel panel(connection_, makeErrorHandler());
+            panel.loadSettings();
+            joystickButton(panel)->click();
+            portAction(panel, 1)->trigger();
+            QVERIFY(joystickButton(panel)->isChecked());
+            QVERIFY(joystickButton(panel)->toolTip().contains(QStringLiteral("port 1")));
+            QCOMPARE(QSettings().value("view/joystickPort").toInt(), 1);
+            panel.saveSettings();
+        }
+        ViewPanel panel(connection_, makeErrorHandler());
+        panel.loadSettings();
+        QVERIFY(!joystickButton(panel)->isChecked());
+        QVERIFY(portAction(panel, 1)->isChecked());
+        QVERIFY(!portAction(panel, 2)->isChecked());
+    }
+
+    void testJoystick_choosingAPort_doesNotTurnItOn()
+    {
+        ViewPanel panel(connection_, makeErrorHandler());
+        portAction(panel, 1)->trigger();
+        QVERIFY(!joystickButton(panel)->isChecked());
+    }
+
+    void testJoystick_statusSaysWhatTheKeysDo()
+    {
+        ViewPanel panel(connection_, makeErrorHandler());
+        auto *video = panel.findChild<VideoDisplayWidget *>();
+        const auto statusEndsWith = [&panel](const QString &ending) {
+            const auto labels = panel.findChild<QToolBar *>()->findChildren<QLabel *>();
+            return std::any_of(labels.cbegin(), labels.cend(), [&ending](const QLabel *label) {
+                return label->text().endsWith(ending);
+            });
+        };
+        QFocusEvent focusIn(QEvent::FocusIn);
+        QCoreApplication::sendEvent(video, &focusIn);
+
+        joystickButton(panel)->click();
+        QVERIFY(statusEndsWith(QStringLiteral("joystick 2")));
+        portAction(panel, 1)->trigger();
+        QVERIFY(statusEndsWith(QStringLiteral("joystick 1")));
+        joystickButton(panel)->click();
+        QVERIFY(statusEndsWith(QStringLiteral("keys to C64")));
+    }
+
+    void testJoystick_clickingTheButton_keepsTheKeysGoingToTheC64()
+    {
+        ViewPanel panel(connection_, makeErrorHandler());
+        panel.resize(1100, 700);
+        panel.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&panel));
+        panel.activateWindow();
+        auto *video = panel.findChild<VideoDisplayWidget *>();
+        video->setFocus();
+        QTRY_VERIFY(video->hasFocus());
+
+        // Left of the arrow that opens the menu
+        QTest::mouseClick(joystickButton(panel), Qt::LeftButton, Qt::NoModifier, QPoint(10, 10));
+
+        QVERIFY(joystickButton(panel)->isChecked());
+        QVERIFY(video->hasFocus());
+        QCOMPARE(video->keyboardBadge(), QStringLiteral("JOYSTICK 2"));
+    }
+
+    void testJoystick_isOnTheToolbarOfAWindowOfTheDefaultSize()
+    {
+        ViewPanel panel(connection_, makeErrorHandler());
+        panel.resize(1004, 560);  // what a 1024 pixel wide window leaves
+        panel.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&panel));
+
+        QVERIFY(joystickButton(panel)->isVisible());
+    }
+
+    // =========================================================================
     // setStreamingService() / streamingService() accessor
     // =========================================================================
 
@@ -494,6 +615,10 @@ private slots:
         auto *toolBar = panel.findChild<QToolBar *>();
         QVERIFY(toolBar != nullptr);
         QVERIFY(toolBar->actions().contains(&fullScreen));
+        auto *button = qobject_cast<QToolButton *>(toolBar->widgetForAction(&fullScreen));
+        QVERIFY(button != nullptr);
+        QCOMPARE(button->toolButtonStyle(), Qt::ToolButtonIconOnly);
+        QCOMPARE(button->toolTip(), QStringLiteral("Full Screen"));
     }
 
     void testPlaceholder_whileDisconnected_saysNoDeviceConnected()

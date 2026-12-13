@@ -3,7 +3,7 @@
  * @brief Unit tests for KeyboardInputService, in simulated time.
  *
  * Tests cover the order and pace of key events, what happens when they fail or the device
- * does not support them, letting go of held keys, and the keyboard buffer path.
+ * does not support them, letting go of held keys, the joystick, and the keyboard buffer path.
  */
 
 #include "mocks/mockrestclient.h"
@@ -17,9 +17,11 @@
 #include <chrono>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <utility>
 
 using namespace std::chrono_literals;
+using joystickcore::Port;
 
 namespace {
 
@@ -327,6 +329,263 @@ private slots:
         mock_->mockEmitInputEventsFailed("gone");
 
         QCOMPARE(reports.count(), 0);
+    }
+
+    // ========== Joystick ==========
+
+    void testJoystick_isOffUntilAskedFor()
+    {
+        QCOMPARE(service_->joystickPort(), std::nullopt);
+        press(Qt::Key_Space, " ");
+        QCOMPARE(mock_->mockTakeInputRequests(), QStringList{"+space"});
+    }
+
+    void testJoystick_tapOfFire_lastsForAFrame()
+    {
+        service_->setJoystickPort(Port::Two);
+        QVERIFY(press(Qt::Key_Space, " "));
+        release(Qt::Key_Space);
+        QCOMPARE(mock_->mockTakeInputRequests(), QStringList{"+2:fire"});
+
+        mock_->mockEmitInputEventsSent();
+        time_->advance(KeyboardInputService::JoystickGap - 1ms);
+        QCOMPARE(mock_->mockTakeInputRequests(), QStringList());
+
+        time_->advance(1ms);
+        QCOMPARE(mock_->mockTakeInputRequests(), QStringList{"-2:fire"});
+        QVERIFY(!service_->isIdle());
+        mock_->mockEmitInputEventsSent();
+        QVERIFY(service_->isIdle());
+    }
+
+    void testJoystick_fireWhileMoving_waitsForTheAnswerOnly()
+    {
+        service_->setJoystickPort(Port::Two);
+        press(Qt::Key_Right);
+        press(Qt::Key_Space, " ");
+        release(Qt::Key_Space);
+        QCOMPARE(mock_->mockTakeInputRequests(), QStringList{"+2:right"});
+        mock_->mockEmitInputEventsSent();
+        QCOMPARE(mock_->mockTakeInputRequests(), QStringList{"+2:fire"});
+        settle();
+        QCOMPARE(mock_->mockTakeInputRequests(), QStringList{"-2:fire"});
+        release(Qt::Key_Right);
+        QCOMPARE(mock_->mockTakeInputRequests(), QStringList{"-2:right"});
+    }
+
+    void testJoystick_rollFromLeftToRight_changesOverInOneRequest()
+    {
+        service_->setJoystickPort(Port::Two);
+        press(Qt::Key_Left);
+        press(Qt::Key_Right);
+        release(Qt::Key_Left);
+        settle();
+        release(Qt::Key_Right);
+        settle();
+        QCOMPARE(mock_->mockTakeInputRequests(),
+                 QStringList({"+2:left", "-2:left +2:right", "-2:right"}));
+    }
+
+    void testJoystick_doesNotWaitForThePaceOfTheKeys()
+    {
+        service_->setJoystickPort(Port::Two);
+        type('a');
+        mock_->mockEmitInputEventsSent();
+        QCOMPARE(mock_->mockTakeInputRequests(), QStringList{"+a"});
+
+        press(Qt::Key_Up);
+        QCOMPARE(mock_->mockTakeInputRequests(), QStringList{"+2:up"});
+        mock_->mockEmitInputEventsSent();
+
+        // Nor does it hold the keys up any longer
+        time_->advance(KeyboardInputService::BatchGap);
+        QCOMPARE(mock_->mockTakeInputRequests(), QStringList{"-a"});
+    }
+
+    void testJoystick_movesGoBetweenTheKeys()
+    {
+        service_->setJoystickPort(Port::Two);
+        press(Qt::Key_A, "a");
+        press(Qt::Key_B, "b");
+        press(Qt::Key_Up);
+        mock_->mockTakeInputRequests();
+        mock_->mockEmitInputEventsSent();
+        QCOMPARE(mock_->mockTakeInputRequests(), QStringList{"+2:up"});
+        settle();
+        QCOMPARE(mock_->mockTakeInputRequests(), QStringList{"+b"});
+
+        release(Qt::Key_B);
+        release(Qt::Key_Up);
+        press(Qt::Key_C, "c");
+        settle();
+        QCOMPARE(mock_->mockTakeInputRequests(), QStringList({"-b", "-2:up", "+c"}));
+    }
+
+    void testJoystick_autoRepeat_isIgnored()
+    {
+        service_->setJoystickPort(Port::Two);
+        press(Qt::Key_Right);
+        QVERIFY(press(Qt::Key_Right, {}, {}, true));
+        release(Qt::Key_Right, true);
+        settle();
+        QCOMPARE(mock_->mockTakeInputRequests(), QStringList{"+2:right"});
+    }
+
+    void testJoystick_turnedOnWhileAKeyIsHeld_releasesTheKey()
+    {
+        press(Qt::Key_Right);
+        settle();
+        service_->setJoystickPort(Port::Two);
+        QVERIFY(press(Qt::Key_Right, {}, {}, true));  // the key is still down
+        release(Qt::Key_Right);
+        settle();
+        QCOMPARE(mock_->mockTakeInputRequests(),
+                 QStringList({"+cursor_left_right", "-cursor_left_right"}));
+    }
+
+    void testJoystick_turnedOffWhileHeld_letsGoAndTypesAgain()
+    {
+        service_->setJoystickPort(Port::Two);
+        press(Qt::Key_Right);
+        press(Qt::Key_Space, " ");
+        settle();
+        mock_->mockTakeInputRequests();
+
+        service_->setJoystickPort(std::nullopt);
+        release(Qt::Key_Right);
+        release(Qt::Key_Space);
+        type(' ');
+        settle();
+
+        QCOMPARE(mock_->mockTakeInputRequests(),
+                 QStringList({"-2:right -2:fire", "+space", "-space"}));
+    }
+
+    void testJoystick_portChangedWhileHeld_letsGoInTheOldPortFirst()
+    {
+        service_->setJoystickPort(Port::Two);
+        press(Qt::Key_Right);
+        service_->setJoystickPort(Port::One);
+        press(Qt::Key_Left);
+        release(Qt::Key_Right);
+        settle();
+        QCOMPARE(mock_->mockTakeInputRequests(), QStringList({"+2:right", "-2:right +1:left"}));
+    }
+
+    void testJoystick_samePortAgain_keepsWhatIsHeld()
+    {
+        service_->setJoystickPort(Port::Two);
+        press(Qt::Key_Right);
+        service_->setJoystickPort(Port::Two);
+        settle();
+        QCOMPARE(mock_->mockTakeInputRequests(), QStringList{"+2:right"});
+    }
+
+    void testJoystick_releaseAll_letsGoOfStickAndKeysTogether()
+    {
+        service_->setJoystickPort(Port::Two);
+        press(Qt::Key_A, "a");
+        settle();
+        press(Qt::Key_Up);
+        press(Qt::Key_Space, " ");
+        settle();
+        mock_->mockTakeInputRequests();
+
+        service_->releaseAll();
+        release(Qt::Key_Up);
+        settle();
+
+        QCOMPARE(mock_->mockTakeInputRequests(), QStringList{"-a -2:up -2:fire"});
+        QVERIFY(service_->isIdle());
+    }
+
+    void testJoystick_endConnection_failureToLetGo_isNotReported()
+    {
+        QSignalSpy reports(service_.get(), &IErrorEmitter::errorReported);
+        service_->setJoystickPort(Port::Two);
+        press(Qt::Key_Space, " ");
+        settle();
+
+        service_->endConnection();
+        QCOMPARE(mock_->mockTakeInputRequests().last(), QString("-2:fire"));
+        mock_->mockEmitInputEventsFailed("gone");
+
+        QCOMPARE(reports.count(), 0);
+    }
+
+    void testJoystick_afterAFailure_letsGoOfEverythingFirst()
+    {
+        QSignalSpy reports(service_.get(), &IErrorEmitter::errorReported);
+        service_->setJoystickPort(Port::Two);
+        press(Qt::Key_Right);
+        press(Qt::Key_Space, " ");
+        mock_->mockTakeInputRequests();
+        mock_->mockEmitInputEventsFailed("no route");
+        time_->advance(1s);
+        QVERIFY(service_->isIdle());
+        QCOMPARE(reports.count(), 1);
+        release(Qt::Key_Space);
+
+        press(Qt::Key_Space, " ");
+        QCOMPARE(mock_->mockTakeInputRequests(), QStringList{"release_all"});
+        mock_->mockEmitInputEventsSent();
+        QCOMPARE(mock_->mockTakeInputRequests(), QStringList());
+        time_->advance(KeyboardInputService::JoystickGap);
+        QCOMPARE(mock_->mockTakeInputRequests(), QStringList{"+2:fire"});
+    }
+
+    void testJoystick_hostChange_letsGoOnTheOldDeviceFirst()
+    {
+        service_->setJoystickPort(Port::Two);
+        press(Qt::Key_Right);
+        settle();
+        mock_->mockTakeInputRequests();
+
+        mock_->setHost("second-device");
+        press(Qt::Key_Space, " ");
+        settle();
+
+        QCOMPARE(mock_->mockTakeInputRequests(), QStringList({"release_all", "+2:fire"}));
+    }
+
+    void testJoystick_unsupported_turnsItselfOffAndKeysTypeAgain()
+    {
+        QSignalSpy unavailable(service_.get(), &KeyboardInputService::joystickUnavailable);
+        QSignalSpy reports(service_.get(), &IErrorEmitter::errorReported);
+        service_->setJoystickPort(Port::Two);
+        press(Qt::Key_Space, " ");
+        mock_->mockEmitInputEventsUnsupported();
+        release(Qt::Key_Space);
+
+        QCOMPARE(unavailable.count(), 1);
+        QCOMPARE(reports.count(), 1);
+        QCOMPARE(reports.first().at(1).value<ErrorSeverity>(), ErrorSeverity::Warning);
+        QCOMPARE(service_->joystickPort(), std::nullopt);
+        QVERIFY(service_->isIdle());
+        QCOMPARE(mock_->mockGetWriteMemCallCount(), 0);
+
+        type(' ');
+        QCOMPARE(mock_->mockLastWriteMemData(), QByteArray(1, 1));
+        QCOMPARE(reports.count(), 1);
+    }
+
+    void testJoystick_turnedOnWhereItIsKnownToBeUnsupported_staysOffAndSaysWhy()
+    {
+        findUnsupported();
+        QSignalSpy unavailable(service_.get(), &KeyboardInputService::joystickUnavailable);
+        QSignalSpy reports(service_.get(), &IErrorEmitter::errorReported);
+
+        service_->setJoystickPort(Port::Two);
+
+        QCOMPARE(service_->joystickPort(), std::nullopt);
+        QCOMPARE(unavailable.count(), 1);
+        QCOMPARE(reports.count(), 1);
+
+        // Another device may have it
+        mock_->setHost("second-device");
+        service_->setJoystickPort(Port::Two);
+        QCOMPARE(service_->joystickPort(), std::optional(Port::Two));
+        QCOMPARE(reports.count(), 1);
     }
 
     // ========== Devices without the command ==========

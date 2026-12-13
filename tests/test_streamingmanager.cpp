@@ -33,11 +33,13 @@
 #include <QHostAddress>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QMenu>
 #include <QNetworkAddressEntry>
 #include <QNetworkInterface>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QTemporaryDir>
+#include <QToolButton>
 #include <QtTest>
 
 #include <chrono>
@@ -824,6 +826,66 @@ private slots:
         QCoreApplication::sendEvent(video, &focusOut);
 
         QCOMPARE(mockRest_->mockTakeInputRequests(), QStringList({"+a", "-a", "+b", "-b"}));
+    }
+
+    static QToolButton *joystickButton(const ViewPanel &panel)
+    {
+        for (auto *button : panel.findChildren<QToolButton *>()) {
+            if (button->accessibleName() == QStringLiteral("Joystick")) {
+                return button;
+            }
+        }
+        return nullptr;
+    }
+
+    void testJoystickButton_turnsTheCursorKeysIntoAJoystick()
+    {
+        keyboardService_->setScheduler(
+            [](std::chrono::milliseconds, const std::function<void()> &callback) { callback(); });
+        ErrorHandler errorHandler(nullptr);
+        ViewPanel panel(conn_, &errorHandler);
+        panel.setStreamingService(manager_);
+        auto *video = panel.findChild<VideoDisplayWidget *>();
+        auto *button = joystickButton(panel);
+        QVERIFY(video != nullptr);
+        QVERIFY(button != nullptr);
+
+        button->click();
+        QTest::keyPress(video, Qt::Key_Up);
+        mockRest_->mockEmitInputEventsSent();
+        button->menu()->actions().constFirst()->trigger();  // port 1
+        mockRest_->mockEmitInputEventsSent();
+        QTest::keyPress(video, Qt::Key_Space);
+        mockRest_->mockEmitInputEventsSent();
+        QFocusEvent focusOut(QEvent::FocusOut);
+        QCoreApplication::sendEvent(video, &focusOut);
+        mockRest_->mockEmitInputEventsSent();
+        button->click();
+        QTest::keyPress(video, Qt::Key_Space);
+
+        QCOMPARE(mockRest_->mockTakeInputRequests(),
+                 QStringList({"+2:up", "-2:up", "+1:fire", "-1:fire", "+space"}));
+    }
+
+    void testJoystickButton_unsupported_switchesItselfOff()
+    {
+        ErrorHandler errorHandler(nullptr);
+        ViewPanel panel(conn_, &errorHandler);
+        panel.setStreamingService(manager_);
+        auto *button = joystickButton(panel);
+        QSignalSpy reports(keyboardService_, &IErrorEmitter::errorReported);
+
+        button->click();
+        QTest::keyPress(panel.findChild<VideoDisplayWidget *>(), Qt::Key_Up);
+        mockRest_->mockEmitInputEventsUnsupported();
+        QVERIFY(!button->isChecked());
+        QCOMPARE(reports.count(), 1);
+
+        button->click();
+        QVERIFY(!button->isChecked());
+        QCOMPARE(panel.findChild<VideoDisplayWidget *>()->keyboardBadge(),
+                 QStringLiteral("CLICK TO TYPE"));
+        QCOMPARE(reports.count(), 2);
     }
 
     // =========================================================================

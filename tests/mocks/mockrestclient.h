@@ -78,20 +78,24 @@ public:
 
     // IRestClient interface - input, one entry per request, e.g. "+left_shift +2", "-2
     // -left_shift",
-    // "!restore" for a tap and "release_all"
+    // "!restore" for a tap, "+2:fire" for the joystick in port 2 and "release_all"
     void sendInputEvents(const QList<c64inputcore::InputEvent> &events) override
     {
         QStringList words;
         for (const c64inputcore::InputEvent &event : events) {
+            const QString input =
+                event.joystickPort == 0
+                    ? event.key
+                    : QStringLiteral("%1:%2").arg(event.joystickPort).arg(event.key);
             switch (event.kind) {
             case c64inputcore::InputEvent::Kind::Press:
-                words << QLatin1Char('+') + event.key;
+                words << QLatin1Char('+') + input;
                 break;
             case c64inputcore::InputEvent::Kind::Release:
-                words << QLatin1Char('-') + event.key;
+                words << QLatin1Char('-') + input;
                 break;
             case c64inputcore::InputEvent::Kind::Tap:
-                words << QLatin1Char('!') + event.key;
+                words << QLatin1Char('!') + input;
                 break;
             case c64inputcore::InputEvent::Kind::ReleaseAll:
                 words << QStringLiteral("release_all");

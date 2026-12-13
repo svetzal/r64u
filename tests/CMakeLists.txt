@@ -1065,6 +1065,7 @@ add_executable(test_errorsourceconnector
     ${CMAKE_SOURCE_DIR}/src/services/keyboardinputservice.cpp
     ${CMAKE_SOURCE_DIR}/src/core/c64inputcore.cpp
     ${CMAKE_SOURCE_DIR}/src/core/hostkeycore.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/joystickcore.cpp
     ${CMAKE_SOURCE_DIR}/src/services/iaudioplaybackservice.cpp
     # Headers for AUTOMOC to generate signal implementations for stubbed classes
     ${CMAKE_SOURCE_DIR}/src/services/deviceconnectionmanager.h
@@ -1428,6 +1429,7 @@ add_executable(test_keyboardinputservice
     ${CMAKE_SOURCE_DIR}/src/services/keyboardinputservice.cpp
     ${CMAKE_SOURCE_DIR}/src/core/c64inputcore.cpp
     ${CMAKE_SOURCE_DIR}/src/core/hostkeycore.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/joystickcore.cpp
     ${CMAKE_SOURCE_DIR}/src/utils/logging.cpp
 )
 
@@ -1611,6 +1613,7 @@ add_executable(test_streamingmanager
     ${CMAKE_SOURCE_DIR}/src/services/ftpresponsehandler.cpp
     ${CMAKE_SOURCE_DIR}/src/services/keyboardinputservice.cpp
     ${CMAKE_SOURCE_DIR}/src/core/hostkeycore.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/joystickcore.cpp
     ${CMAKE_SOURCE_DIR}/src/services/streamingservice.cpp
     ${CMAKE_SOURCE_DIR}/src/services/streamcontrolservice.cpp
     ${CMAKE_SOURCE_DIR}/src/core/streamadvicecore.cpp
@@ -1893,6 +1896,29 @@ add_test(NAME HostKeyCoreTest COMMAND test_hostkeycore)
 if(BUILD_COVERAGE)
     add_coverage_target(hostkeycore test_hostkeycore)
     add_dependencies(coverage coverage_hostkeycore)
+endif()
+
+# JoystickCore tests - pure joystick moves and their pace, no I/O dependencies
+add_executable(test_joystickcore
+    test_joystickcore.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/joystickcore.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/c64inputcore.cpp
+)
+
+target_include_directories(test_joystickcore PRIVATE
+    ${CMAKE_SOURCE_DIR}/src
+)
+
+target_link_libraries(test_joystickcore PRIVATE
+    Qt6::Core
+    Qt6::Test
+)
+
+add_test(NAME JoystickCoreTest COMMAND test_joystickcore)
+
+if(BUILD_COVERAGE)
+    add_coverage_target(joystickcore test_joystickcore)
+    add_dependencies(coverage coverage_joystickcore)
 endif()
 
 # FtpCore tests - pure FTP protocol parsing, no I/O dependencies
@@ -3421,6 +3447,7 @@ add_executable(test_viewpanel
     ${CMAKE_SOURCE_DIR}/src/services/iaudiostreamreceiverservice.cpp
     ${CMAKE_SOURCE_DIR}/src/services/keyboardinputservice.cpp
     ${CMAKE_SOURCE_DIR}/src/core/hostkeycore.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/joystickcore.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/viewpanel.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/videodisplaywidget.cpp
     ${CMAKE_SOURCE_DIR}/src/core/videoframeplayout.cpp
@@ -4348,6 +4375,7 @@ add_executable(test_mainwindow
     ${CMAKE_SOURCE_DIR}/src/services/iaudioplaybackservice.cpp
     ${CMAKE_SOURCE_DIR}/src/services/keyboardinputservice.cpp
     ${CMAKE_SOURCE_DIR}/src/core/hostkeycore.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/joystickcore.cpp
     ${CMAKE_SOURCE_DIR}/src/core/petsciiconverter.cpp
     ${CMAKE_SOURCE_DIR}/src/core/diskimagereader.cpp
     ${CMAKE_SOURCE_DIR}/src/core/sidfileparser.cpp

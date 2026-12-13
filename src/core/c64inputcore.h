@@ -15,11 +15,12 @@
  */
 namespace c64inputcore {
 
-/// Most events sent in one request. The device takes 64, but no more than 4095 bytes.
+/// Most keyboard events sent in one request. The device takes 64 events, but no more than 4095
+/// bytes, and joystick events may have to go along.
 inline constexpr int MaxBatchSize = 32;
 
 /**
- * @brief One change to the C64's keyboard.
+ * @brief One change to the C64's keyboard, or to a joystick in one of its ports.
  */
 struct InputEvent
 {
@@ -31,15 +32,17 @@ struct InputEvent
     };
 
     Kind kind = Kind::ReleaseAll;
-    QString key;  ///< Empty for ReleaseAll
+    QString key;  ///< Or the joystick's "up", "fire" and so on; empty for ReleaseAll
 
     /// True if a key pressed later is still down. The KERNAL reports only one of the keys that
     /// are held, so it may notice that one no sooner than when this one is up.
     bool uncoversKey = false;
 
+    int joystickPort = 0;  ///< 1 or 2 for a joystick, 0 for the keyboard
+
     bool operator==(const InputEvent &other) const
     {
-        return kind == other.kind && key == other.key;
+        return kind == other.kind && key == other.key && joystickPort == other.joystickPort;
     }
 };
 
@@ -108,7 +111,7 @@ private:
 };
 
 /**
- * @brief Removes from @p pending the events that can go to the device together.
+ * @brief Removes from @p pending the keyboard events that can go to the device together.
  *
  * The KERNAL and most games look at the keyboard once per video frame, so every state
  * they must notice has to last until the next batch: a batch presses one key at most; it
@@ -121,7 +124,10 @@ private:
 /// Returns whether @p events change nothing but SHIFT, CTRL and C=.
 [[nodiscard]] bool changesOnlyModifiers(const QList<InputEvent> &events);
 
-/// Returns whether any of @p events puts a key down.
+/// Returns whether any of @p events lets go of every key and joystick.
+[[nodiscard]] bool releasesAll(const QList<InputEvent> &events);
+
+/// Returns whether any of @p events puts a key down, or moves a joystick.
 [[nodiscard]] bool pressesKeys(const QList<InputEvent> &events);
 
 /// Returns the body of a `POST /v1/machine:input` request.

@@ -75,9 +75,9 @@
 | `AudioStreamReceiverService` | UDP receiver for audio stream packets | ✅ |
 | `AudioPlaybackService` | Audio playback via Qt Multimedia | ✅ |
 | `StreamControlService` | Starts and stops the video and audio streams via REST API | ✅ |
-| `KeyboardInputService` | PETSCII keyboard input via REST API | ✅ |
+| `KeyboardInputService` | Keyboard and joystick input via REST API | ✅ |
 | `ConfigFileLoaderService` | Load and apply .cfg files to device | ✅ |
-| `SystemCredentialStore` | Secure password storage (macOS Keychain) via `ICredentialStore` | ✅ |
+| `SystemCredentialStore` | Secure password storage (macOS Keychain, Windows Credential Manager, Linux Secret Service) via `ICredentialStore` | ✅ |
 
 ## Application Modes
 
@@ -178,6 +178,7 @@ Live video and audio streaming from the C64U device.
 - ✅ Keyboard input forwarding (PETSCII via REST API)
 - ✅ Start/stop stream controls
 - ✅ Choice between smooth and low latency playback, persisted as `view/playbackMode`
+- ✅ Cursor keys and Space as a joystick, off at launch; port persisted as `view/joystickPort`
 
 ## Feature Specifications
 
@@ -362,6 +363,12 @@ Live video and audio streaming from the C64U device.
 - ✅ Write to C64 keyboard buffer via REST API memory writes
 - ✅ Support for alphanumeric and control keys
 - Note: Works with BASIC/KERNAL programs, not direct CIA matrix readers
+
+**Joystick:**
+- ✅ Cursor keys and Space work the joystick in port 1 or 2 via `machine:input`, while the Joystick button is on
+- ✅ Directions and fire combine; of two opposite directions the one pressed last counts
+- ✅ Released when the View screen loses the keyboard, streaming stops, the device disconnects or r64u quits
+- Note: Needs firmware with `machine:input`; there is no fallback
 
 ### 11. Config File Loading ✅
 

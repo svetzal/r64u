@@ -138,6 +138,7 @@ set(SOURCES
     src/core/devicediscoverycore.cpp
     src/core/c64inputcore.cpp
     src/core/hostkeycore.cpp
+    src/core/joystickcore.cpp
     src/core/restresponsecore.cpp
     src/core/audiostreamcore.cpp
     src/core/audiopacketsequencer.cpp
@@ -302,6 +303,7 @@ set(HEADERS
     src/core/devicediscoverycore.h
     src/core/c64inputcore.h
     src/core/hostkeycore.h
+    src/core/joystickcore.h
     src/core/restresponsecore.h
     src/core/audiostreamcore.h
     src/core/audiopacketsequencer.h

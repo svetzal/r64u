@@ -289,6 +289,44 @@ private slots:
         QCOMPARE(spy.count(), 1);
     }
 
+    void testKeyboardBadge_saysWhatTheKeysDo()
+    {
+        QWidget window;
+        auto *layout = new QVBoxLayout(&window);
+        auto *video = new VideoDisplayWidget(&window);
+        auto *other = new QLineEdit(&window);
+        layout->addWidget(video);
+        layout->addWidget(other);
+        window.show();
+        window.activateWindow();
+        other->setFocus();
+        QTRY_VERIFY(other->hasFocus());
+        QCOMPARE(video->keyboardBadge(), QString("CLICK TO TYPE"));
+        video->setJoystickPort(joystickcore::Port::One);
+        QCOMPARE(video->keyboardBadge(), QString("CLICK TO PLAY"));
+
+        video->setFocus();
+        QTRY_VERIFY(video->hasFocus());
+        QCOMPARE(video->keyboardBadge(), QString("JOYSTICK 1"));
+        const QImage playing = video->grab().toImage();
+        video->setJoystickPort(std::nullopt);
+        QCOMPARE(video->keyboardBadge(), QString("KEYS TO C64"));
+        QVERIFY(video->grab().toImage() != playing);
+    }
+
+    void testJoystickKeys_areForwardedInsteadOfMovingTheFocus()
+    {
+        VideoDisplayWidget widget;
+        QSignalSpy pressed(&widget, &VideoDisplayWidget::keyPressed);
+        for (const int key :
+             {Qt::Key_Up, Qt::Key_Down, Qt::Key_Left, Qt::Key_Right, Qt::Key_Space}) {
+            QKeyEvent event(QEvent::KeyPress, key, Qt::NoModifier);
+            QCoreApplication::sendEvent(&widget, &event);
+            QVERIFY(event.isAccepted());
+        }
+        QCOMPARE(pressed.count(), 5);
+    }
+
     void testKeyPress_escapeInFullScreen_isLeftForTheWindow()
     {
         VideoDisplayWidget widget;

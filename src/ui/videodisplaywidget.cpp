@@ -205,7 +205,7 @@ void VideoDisplayWidget::paintKeyboardIndicator(QPainter &painter) const
     badgeFont.setPixelSize(BadgeFontPx);
     painter.setFont(badgeFont);
 
-    const QString text = focused ? tr("KEYS TO C64") : tr("CLICK TO TYPE");
+    const QString text = keyboardBadge();
     const QFontMetrics metrics(badgeFont);
     const QSize textSize(metrics.horizontalAdvance(text), metrics.height());
     const QRect badge(width() - BadgeInset - textSize.width() - 2 * BadgePaddingX,
@@ -219,6 +219,23 @@ void VideoDisplayWidget::paintKeyboardIndicator(QPainter &painter) const
     painter.setPen(focused ? QColor(Qt::white) : QColor(255, 255, 255, 140));
     painter.drawText(badge, Qt::AlignCenter, text);
     painter.restore();
+}
+
+void VideoDisplayWidget::setJoystickPort(std::optional<joystickcore::Port> port)
+{
+    if (joystickPort_ != port) {
+        joystickPort_ = port;
+        update();
+    }
+}
+
+QString VideoDisplayWidget::keyboardBadge() const
+{
+    if (joystickPort_) {
+        return hasFocus() ? tr("JOYSTICK %1").arg(static_cast<int>(*joystickPort_))
+                          : tr("CLICK TO PLAY");
+    }
+    return hasFocus() ? tr("KEYS TO C64") : tr("CLICK TO TYPE");
 }
 
 void VideoDisplayWidget::setPlaceholderLines(const QStringList &lines)

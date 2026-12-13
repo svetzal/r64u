@@ -104,13 +104,13 @@ public:
     virtual void typeText(const QString &text) = 0;
 
     /**
-     * @brief Presses and releases keys on the C64's keyboard.
+     * @brief Works the C64's keyboard and joysticks.
      *
      * Answered by inputEventsSent(), inputEventsFailed() or inputEventsUnsupported(), never by
      * the operation signals or connectionError(). Requests may overtake each other, so wait for
-     * the answer before sending more. Events that only release keys go to the device the last
-     * keys were pressed on, even if setHost() has named another since.
-     * @param events What to do, in order; at most c64inputcore::MaxBatchSize.
+     * the answer before sending more. Events that only release go to the device that something
+     * was last pressed on, even if setHost() has named another since.
+     * @param events What to do, in order; at most 64, the device's limit.
      */
     virtual void sendInputEvents(const QList<c64inputcore::InputEvent> &events) = 0;
 

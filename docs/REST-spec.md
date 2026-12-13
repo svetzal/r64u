@@ -139,7 +139,8 @@ Not part of the REST API, but it leads to it: firmware 3.11+ answers a UDP datag
   "events": [
     {"kind": "release_all"},
     {"kind": "keyboard", "inputs": ["left_shift"], "transition": "press"},
-    {"kind": "keyboard", "inputs": ["a"], "transition": "press"}
+    {"kind": "keyboard", "inputs": ["a"], "transition": "press"},
+    {"kind": "joystick", "port": 2, "inputs": ["up", "fire"], "transition": "press"}
   ]
 }
 ```
@@ -157,6 +158,15 @@ Not part of the REST API, but it leads to it: firmware 3.11+ answers a UDP datag
 | 501 | Cartridge hardware, which cannot press keys |
 
 The KERNAL looks at the keyboard once per video frame and sees only the state at that moment. `src/core/c64inputcore.cpp` therefore spreads events over requests so that no key goes down and up in the same one, and `KeyboardInputService` sends one request at a time, at least 40 ms apart. Presses and releases sent one at a time about 44 ms apart were seen to lose nothing.
+
+**Joystick events** (read from the firmware's source):
+
+- `port` is 1 or 2, and required. `inputs` has 1 to 7 of `up`, `down`, `left`, `right`, `fire`, `fire2` and `fire3`
+- `press` and `release` change only the inputs named, so directions and fire combine over several requests
+- `tap` holds an input for one tick of a 20 ms timer, which may be less than a video frame. r64u does not use it
+- `release_all` lets go of both joysticks as well as the keys
+
+Games read the stick once per video frame, mostly. `src/core/joystickcore.cpp` therefore lets each direction axis and fire change at most once per request, and again no sooner than 20 ms after the answer. A move of another part goes as soon as the request before it is answered. Joystick moves do not wait for the pace of the keys, and travel in the same request when both are due.
 
 ---
 
@@ -309,7 +319,7 @@ HTTP status codes:
 | `/v1/configs` PUT/POST | Yes | `setConfigItem()`, `updateConfigsBatch()` |
 | `/v1/configs:*` | Yes | `saveConfigToFlash()`, `loadConfigFromFlash()`, `resetConfigToDefaults()` |
 | `/v1/machine:*` | Yes | All machine control + `typeText()` for keyboard buffer |
-| `/v1/machine:input` | Partial | `sendInputEvents()` for the keyboard, paced by `KeyboardInputService`; no joystick or mouse |
+| `/v1/machine:input` | Partial | `sendInputEvents()` for the keyboard and joysticks, paced by `KeyboardInputService`; no mouse |
 | `/v1/runners:*` | Partial | PUT methods only (no uploads) |
 | `/v1/drives` | Yes | Full drive control |
 | `/v1/streams:*` | Yes | `startStream()`, `stopStream()` for video and audio, sequenced by `StreamControlService` |

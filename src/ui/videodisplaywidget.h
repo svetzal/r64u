@@ -1,6 +1,7 @@
 #ifndef VIDEODISPLAYWIDGET_H
 #define VIDEODISPLAYWIDGET_H
 
+#include "core/joystickcore.h"
 #include "core/playbackcore.h"
 #include "core/videoframeplayout.h"
 #include "services/videostreamreceiverservice.h"
@@ -15,6 +16,7 @@
 class QPainter;
 
 #include <functional>
+#include <optional>
 
 /**
  * @brief Widget for rendering VIC-II video frames.
@@ -131,6 +133,17 @@ public:
     [[nodiscard]] const QStringList &placeholderLines() const { return placeholderLines_; }
 
     /**
+     * @brief Sets what the badge over the video says that the keys do.
+     * @param port The port whose joystick they work, or nothing if they all type.
+     */
+    void setJoystickPort(std::optional<joystickcore::Port> port);
+
+    /**
+     * @brief Returns what the badge over the video says now.
+     */
+    [[nodiscard]] QString keyboardBadge() const;
+
+    /**
      * @brief Returns the recommended size for the widget.
      * @return The size hint based on current video format.
      */
@@ -219,6 +232,7 @@ private:
     ScalingMode scalingMode_ = ScalingMode::Integer;
     bool hasFrame_ = false;
     QStringList placeholderLines_;
+    std::optional<joystickcore::Port> joystickPort_;
 
     // Timing of frames
     videostream::FramePlayout playout_;

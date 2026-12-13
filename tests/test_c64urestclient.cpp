@@ -266,6 +266,22 @@ private slots:
         QCOMPARE(succeeded.count(), 0);
     }
 
+    void testSendInputEvents_postsJoystickEventsWithTheirPort()
+    {
+        FakeRestDevice device;
+        client->setHost(device.url());
+        QSignalSpy sent(client, &IRestClient::inputEventsSent);
+
+        client->sendInputEvents(
+            {{Kind::Release, "left", false, 2}, {Kind::Press, "right", false, 2}});
+
+        QTRY_COMPARE(sent.count(), 1);
+        const QByteArray expected =
+            R"({"events":[{"kind":"joystick","port":2,"inputs":["left"],"transition":"release"},
+                          {"kind":"joystick","port":2,"inputs":["right"],"transition":"press"}]})";
+        QCOMPARE(QJsonDocument::fromJson(device.lastBody()), QJsonDocument::fromJson(expected));
+    }
+
     void testSendInputEvents_withoutTheCommand_isUnsupported_data()
     {
         QTest::addColumn<QByteArray>("status");

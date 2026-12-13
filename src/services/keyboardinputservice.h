@@ -5,6 +5,7 @@
 
 #include "core/c64inputcore.h"
 #include "core/hostkeycore.h"
+#include "core/joystickcore.h"
 
 #include <QByteArray>
 #include <QKeyEvent>
@@ -13,11 +14,12 @@
 
 #include <chrono>
 #include <functional>
+#include <optional>
 
 class IRestClient;
 
 /**
- * @brief Lets the keyboard of this computer stand in for the C64's own.
+ * @brief Lets the keyboard of this computer stand in for the C64's own, and for a joystick.
  *
  * Host keys going down and up become C64 keys going down and up, through the device's
  * `machine:input` command. Anything that reads the C64 keyboard sees them, games included,
@@ -26,9 +28,13 @@ class IRestClient;
  * Requests go one at a time, because only then do they arrive in order, and far enough
  * apart for the C64 to look at its keyboard in between.
  *
+ * On request the cursor keys and Space work a joystick instead, while the other keys still
+ * type. Joystick moves share the requests of the keys, but do not wait for their pace.
+ *
  * Firmware without that command, and cartridges, get typed characters in the KERNAL's
  * keyboard buffer instead, at $0277 with its length at $C6. That works for BASIC and other
- * programs that read the keyboard through the KERNAL, but holds no keys down.
+ * programs that read the keyboard through the KERNAL, but holds no keys down. There is no
+ * such substitute for a joystick.
  */
 class KeyboardInputService : public IErrorEmitter
 {
@@ -52,6 +58,10 @@ public:
     /// arrived late from being overtaken by the next before the C64 has read its keys, which it
     /// does once per video frame (20 ms).
     static constexpr std::chrono::milliseconds BatchGap{30};
+
+    /// Time from the answer to a joystick move until the same part of the stick moves again, so
+    /// that a game which looks once per video frame (20 ms) sees both
+    static constexpr std::chrono::milliseconds JoystickGap{20};
 
     /// Time for the C64 to take characters out of its keyboard buffer before it is written again
     static constexpr std::chrono::milliseconds BufferGap{100};
@@ -82,7 +92,21 @@ public:
     void handleKeyRelease(QKeyEvent *event);
 
     /**
-     * @brief Lets go of every key held on the C64.
+     * @brief Chooses what the cursor keys and Space do from here on.
+     *
+     * Lets go of everything that is held first. On a device known to lack the command, the
+     * keys keep typing, the reason is reported and joystickUnavailable() is emitted.
+     * @param port The port whose joystick they work, or nothing to have them type.
+     */
+    void setJoystickPort(std::optional<joystickcore::Port> port);
+
+    /**
+     * @brief Returns the port whose joystick the cursor keys and Space work, if any.
+     */
+    [[nodiscard]] std::optional<joystickcore::Port> joystickPort() const { return joystickPort_; }
+
+    /**
+     * @brief Lets go of every key held on the C64, and of the joystick.
      *
      * Call it whenever key releases may go unseen from here on. Keys typed before are
      * still delivered first.
@@ -104,7 +128,10 @@ public:
     /**
      * @brief Returns whether every key event has reached the device or been given up.
      */
-    [[nodiscard]] bool isIdle() const { return !requestInFlight_ && pending_.isEmpty(); }
+    [[nodiscard]] bool isIdle() const
+    {
+        return !requestInFlight_ && pending_.isEmpty() && joystickMoves_.isEmpty();
+    }
 
     /**
      * @brief Puts a single PETSCII character in the C64's keyboard buffer.
@@ -132,6 +159,12 @@ signals:
      */
     void idle();
 
+    /**
+     * @brief Emitted when the device turns out to take no joystick input, so that all keys
+     *        type again. The user was told already.
+     */
+    void joystickUnavailable();
+
 private:
     /// Whether the device has the `machine:input` command.
     enum class Support { Unknown, Present, Absent };
@@ -144,7 +177,21 @@ private:
     bool acceptAnswer();
 
     void noticeHostChange();
+
+    /// Passes a key on to the joystick. Returns false if the key is for typing.
+    bool pressJoystick(const QKeyEvent &event);
+
+    /// Tells the user that there is no joystick, and has all keys type.
+    void giveUpJoystick();
+
+    /// Has the device let go of everything before the next press, if it may hold anything.
+    void startAfreshIfUnknown();
+
+    /// Forgets what is held and what is waiting to be sent.
+    void forgetInput();
+
     void enqueue(const QList<c64inputcore::InputEvent> &events);
+    void enqueue(const QList<joystickcore::Move> &moves);
     void sendNextBatch();
     void becomeIdle();
     void writeKeyboardBuffer();
@@ -174,11 +221,14 @@ private:
     // Keys going to the device
     c64inputcore::KeyTracker tracker_;
     QList<c64inputcore::InputEvent> pending_;
+    std::optional<joystickcore::Port> joystickPort_;
+    joystickcore::KeyTracker joystickTracker_;  ///< Empty while there is no joystickPort_
+    joystickcore::MoveQueue joystickMoves_;
     bool requestInFlight_ = false;
     bool requestIsOutdated_ = false;   ///< Its answer says nothing about this connection
-    bool requestNeedsGap_ = false;     ///< The C64 must notice it before the next one
+    bool requestNeedsGap_ = false;     ///< The C64 must notice its keys before the next ones
     bool requestPressesKeys_ = false;  ///< Rather than only releasing some
-    bool gapElapsed_ = true;           ///< Since the latest answer
+    bool gapElapsed_ = true;           ///< Since the latest answer about keys
     bool heldKeysUnknown_ = false;     ///< A request failed, so the device may hold any key
     bool failureReported_ = false;     ///< Since the latest request that succeeded
 

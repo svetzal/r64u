@@ -307,6 +307,26 @@ private slots:
         QCOMPARE(hostkeycore::identify(down), hostkeycore::identify(up));
     }
 
+    void testToJoystick_cursorKeysAndSpaceOnly()
+    {
+        using joystickcore::Input;
+        const auto input = [](int key, Qt::KeyboardModifiers modifiers = Qt::NoModifier) {
+            HostKey hostKey;
+            hostKey.key = key;
+            hostKey.modifiers = modifiers;
+            return hostkeycore::toJoystick(hostKey, Platform::MacOs);
+        };
+        QCOMPARE(input(Qt::Key_Up, Qt::KeypadModifier), Input::Up);
+        QCOMPARE(input(Qt::Key_Down), Input::Down);
+        QCOMPARE(input(Qt::Key_Left), Input::Left);
+        QCOMPARE(input(Qt::Key_Right, Qt::ShiftModifier), Input::Right);
+        QCOMPARE(input(Qt::Key_Space), Input::Fire);
+        QVERIFY(!input(Qt::Key_A));
+        QVERIFY(!input(Qt::Key_Return));
+        // With Command, the key is for this computer
+        QVERIFY(!input(Qt::Key_Left, Qt::ControlModifier));
+    }
+
     void testIdentify_bothShiftKeysOfAMacAreOne()
     {
         HostKey left;

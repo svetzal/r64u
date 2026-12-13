@@ -185,6 +185,12 @@ bool changesOnlyModifiers(const QList<InputEvent> &events)
                        [](const InputEvent &event) { return isModifier(event.key); });
 }
 
+bool releasesAll(const QList<InputEvent> &events)
+{
+    return std::any_of(events.cbegin(), events.cend(),
+                       [](const InputEvent &event) { return event.kind == Kind::ReleaseAll; });
+}
+
 bool pressesKeys(const QList<InputEvent> &events)
 {
     return std::any_of(events.cbegin(), events.cend(), [](const InputEvent &event) {
@@ -211,9 +217,15 @@ QJsonObject toRequestBody(const QList<InputEvent> &events)
             array << QJsonObject{{QStringLiteral("kind"), QStringLiteral("release_all")}};
             continue;
         }
-        array << QJsonObject{{QStringLiteral("kind"), QStringLiteral("keyboard")},
-                             {QStringLiteral("inputs"), QJsonArray{event.key}},
-                             {QStringLiteral("transition"), transition}};
+        const bool isKey = event.joystickPort == 0;
+        QJsonObject object{{QStringLiteral("kind"),
+                            isKey ? QStringLiteral("keyboard") : QStringLiteral("joystick")},
+                           {QStringLiteral("inputs"), QJsonArray{event.key}},
+                           {QStringLiteral("transition"), transition}};
+        if (!isKey) {
+            object.insert(QStringLiteral("port"), event.joystickPort);
+        }
+        array << object;
     }
     return {{QStringLiteral("events"), array}};
 }
