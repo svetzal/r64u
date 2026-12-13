@@ -226,6 +226,8 @@ signals:
 
     void operationSucceeded(const QString &operation);
     void operationFailed(const QString &operation, const QString &error);
+    /// The device could not be reached. Not forwarded to errorReported():
+    /// DeviceConnectionManager reports it, as it knows what the failure means.
     void connectionError(const QString &error);
 };
 

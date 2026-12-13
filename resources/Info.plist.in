@@ -50,7 +50,7 @@
     <string>r64u needs access to removable volumes to browse and transfer files to your Commodore 64 device.</string>
 
     <key>NSLocalNetworkUsageDescription</key>
-    <string>r64u needs local network access to discover and communicate with your Ultimate 64 or 1541 Ultimate II+ device.</string>
+    <string>r64u needs local network access to find your C64 Ultimate, Ultimate 64 or 1541 Ultimate device on the network and communicate with it.</string>
 
     <key>NSMicrophoneUsageDescription</key>
     <string>r64u uses the microphone for audio streaming features with your Commodore 64 device.</string>

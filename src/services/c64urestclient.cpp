@@ -81,6 +81,15 @@ void C64URestClient::sendPostRequest(const QString &endpoint, const QString &ope
     pendingOperations_[reply] = operation;
 }
 
+void C64URestClient::abandonRequests(const QString &operation)
+{
+    const QList<QNetworkReply *> replies = pendingOperations_.keys(operation);
+    for (QNetworkReply *reply : replies) {
+        pendingOperations_.remove(reply);  // so that its end is not reported
+        reply->abort();
+    }
+}
+
 // Device information
 
 void C64URestClient::getVersion()
@@ -90,6 +99,7 @@ void C64URestClient::getVersion()
 
 void C64URestClient::getInfo()
 {
+    abandonRequests(QStringLiteral("info"));
     sendGetRequest("/v1/info", "info");
 }
 

@@ -73,13 +73,15 @@ void C64UFtpClient::connectToHost()
     }
 
     qCDebug(LogFtp) << "FTP: Connecting to" << host_ << ":" << port_;
+    abandonControlConnection();  // an earlier one may still be closing
     setState(State::Connecting);
 
     connectionTimer_->start(ConnectionTimeoutMs);
 
     // Defer to event loop to ensure Connecting state is observable before errors fire
     QTimer::singleShot(0, this, [this]() {
-        if (state_ == State::Connecting) {
+        if (state_ == State::Connecting &&
+            controlSocket_->state() == QAbstractSocket::UnconnectedState) {
             controlSocket_->connectToHost(host_, port_);
         }
     });
@@ -92,6 +94,7 @@ void C64UFtpClient::disconnect()
         return;
     }
 
+    connectionTimer_->stop();
     commandQueue_.drain();
     loggedIn_ = false;
     resetCommandTracking();
@@ -99,9 +102,10 @@ void C64UFtpClient::disconnect()
 
     if (controlSocket_->state() == QAbstractSocket::ConnectedState) {
         sendCommand("QUIT");
-    }
-    if (controlSocket_->state() != QAbstractSocket::UnconnectedState) {
         controlSocket_->disconnectFromHost();
+    } else {
+        // disconnectFromHost() would wait for the connection to be made first
+        abandonControlConnection();
     }
 
     setState(State::Disconnected);
@@ -600,6 +604,16 @@ void C64UFtpClient::onAbortReplyTimeout()
     repliesToDiscard_ = 0;
     awaitingFinalReply_ = false;
     processNextCommand();
+}
+
+void C64UFtpClient::abandonControlConnection()
+{
+    if (controlSocket_->state() != QAbstractSocket::UnconnectedState) {
+        // Block signals so its end is not taken for the end of a later connection
+        const QSignalBlocker blocker(controlSocket_);
+        controlSocket_->abort();
+    }
+    responseBuffer_.clear();
 }
 
 void C64UFtpClient::abortDataConnection()

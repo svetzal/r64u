@@ -18,6 +18,7 @@
 
 #include <QSignalSpy>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <QtTest>
 
 // Use angle brackets to force include path search order (avoids tests/services shadow)
@@ -205,6 +206,49 @@ private slots:
 
         QCOMPARE(ftp->state(), IFtpClient::State::Disconnected);
         QCOMPARE(disconnectedSpy.count(), 0);
+    }
+
+    // === Giving up one connection for another ===
+
+    void testReconnectElsewhere_whileStillConnecting_reachesTheNewServer()
+    {
+        FakeFtpServer abandoned;
+        QVERIFY(abandoned.listen());
+        FakeFtpServer wanted;
+        FailureSpy failureSpy(ftp);
+
+        ftp->setHost("localhost", abandoned.port());
+        ftp->connectToHost();
+        QCoreApplication::processEvents();  // the socket is now looking up or connecting
+        ftp->disconnect();
+
+        QVERIFY2(loginTo(wanted), qPrintable(describeFailures(failureSpy)));
+        QVERIFY2(failureSpy.isEmpty(), qPrintable(describeFailures(failureSpy)));
+    }
+
+    void testReconnectElsewhere_whileTheOldConnectionCloses_reachesTheNewServer()
+    {
+        FakeFtpServer first;
+        QVERIFY(loginTo(first));
+        FakeFtpServer second;
+        FailureSpy failureSpy(ftp);
+
+        ftp->disconnect();
+
+        QVERIFY2(loginTo(second), qPrintable(describeFailures(failureSpy)));
+        QVERIFY2(failureSpy.isEmpty(), qPrintable(describeFailures(failureSpy)));
+    }
+
+    void testDisconnect_whileConnecting_leavesNoTimeoutBehind()
+    {
+        ftp->setHost("127.0.0.1", 1);
+        ftp->connectToHost();
+
+        ftp->disconnect();
+
+        for (const QTimer *timer : ftp->findChildren<QTimer *>()) {
+            QVERIFY(!timer->isActive());
+        }
     }
 
     // === Operation Guard Tests ===

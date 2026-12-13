@@ -64,6 +64,7 @@ private slots:
         QVERIFY(factory_->gameBase64Service() != nullptr);
         QVERIFY(factory_->configurationService() != nullptr);
         QVERIFY(factory_->deviceActionService() != nullptr);
+        QVERIFY(factory_->deviceDiscovery() != nullptr);
         QVERIFY(factory_->remoteFileOperations() != nullptr);
         QVERIFY(factory_->systemCommandController() != nullptr);
     }

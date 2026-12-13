@@ -2,9 +2,10 @@
 
 #include "connectiontesthandler.h"
 #include "databasedownloadcontroller.h"
+#include "devicefinderdialog.h"
 
 #include "../services/c64urestclient.h"
-#include "../services/platformkeychain.h"
+#include "../services/saveddeviceservice.h"
 
 #include <QDialogButtonBox>
 #include <QFileDialog>
@@ -12,12 +13,15 @@
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QPushButton>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QVBoxLayout>
 
-PreferencesDialog::PreferencesDialog(QWidget *parent) : QDialog(parent)
+PreferencesDialog::PreferencesDialog(SavedDeviceService *savedDevice, QWidget *parent)
+    : QDialog(parent), savedDevice_(savedDevice)
 {
+    Q_ASSERT(savedDevice_ && "SavedDeviceService is required");
     downloadController_ = new DatabaseDownloadController(this, this);
     connectionTester_ = new ConnectionTestHandler(this, nullptr, this);
 
@@ -40,23 +44,40 @@ void PreferencesDialog::setupUi()
 
     // Device settings group
     auto *deviceGroup = new QGroupBox(tr("Device Connection"));
-    auto *deviceLayout = new QFormLayout(deviceGroup);
+    deviceLayout_ = new QFormLayout(deviceGroup);
 
+    auto *hostLayout = new QHBoxLayout();
     hostEdit_ = new QLineEdit();
+    hostEdit_->setObjectName(QStringLiteral("HostEdit"));
     hostEdit_->setPlaceholderText(tr("e.g., 192.168.1.100 or c64u"));
-    deviceLayout->addRow(tr("Host:"), hostEdit_);
+    hostLayout->addWidget(hostEdit_);
+    findButton_ = new QPushButton(tr("Find Devices..."));
+    findButton_->setObjectName(QStringLiteral("FindDevicesButton"));
+    findButton_->setToolTip(tr("Look for Ultimate devices on your network"));
+    findButton_->setVisible(false);  // until there is something to search with
+    connect(findButton_, &QPushButton::clicked, this, &PreferencesDialog::onFindDevices);
+    hostLayout->addWidget(findButton_);
+    deviceLayout_->addRow(tr("Host:"), hostLayout);
 
     passwordEdit_ = new QLineEdit();
+    passwordEdit_->setObjectName(QStringLiteral("PasswordEdit"));
     passwordEdit_->setEchoMode(QLineEdit::Password);
     passwordEdit_->setPlaceholderText(tr("Leave empty if not configured"));
-    deviceLayout->addRow(tr("Password:"), passwordEdit_);
+    deviceLayout_->addRow(tr("Password:"), passwordEdit_);
+
+    passwordHint_ = new QLabel(tr("This device needs its network password."));
+    passwordHint_->setObjectName(QStringLiteral("PasswordHint"));
+    deviceLayout_->addRow("", passwordHint_);
+    deviceLayout_->setRowVisible(passwordHint_, false);
+    connect(passwordEdit_, &QLineEdit::textEdited, this,
+            [this]() { deviceLayout_->setRowVisible(passwordHint_, false); });
 
     auto *testButton = new QPushButton(tr("Test Connection"));
     connect(testButton, &QPushButton::clicked, this, &PreferencesDialog::onTestConnection);
-    deviceLayout->addRow("", testButton);
+    deviceLayout_->addRow("", testButton);
 
     autoConnectCheck_ = new QCheckBox(tr("Connect automatically on startup"));
-    deviceLayout->addRow("", autoConnectCheck_);
+    deviceLayout_->addRow("", autoConnectCheck_);
 
     leftColumn->addWidget(deviceGroup);
 
@@ -139,13 +160,10 @@ void PreferencesDialog::loadSettings()
 {
     QSettings settings;
 
-    QString host = settings.value("device/host", "").toString();
+    const QString host = savedDevice_->host();
     hostEdit_->setText(host);
-
-    if (!host.isEmpty()) {
-        QString password = PlatformKeychain::retrievePassword("r64u", host);
-        passwordEdit_->setText(password);
-    }
+    passwordEdit_->setText(savedDevice_->password(host));
+    deviceLayout_->setRowVisible(passwordHint_, false);
 
     autoConnectCheck_->setChecked(settings.value("device/autoConnect", false).toBool());
 
@@ -174,12 +192,9 @@ void PreferencesDialog::saveSettings()
 {
     QSettings settings;
 
-    QString host = hostEdit_->text().trimmed();
-    settings.setValue("device/host", host);
-
-    if (!host.isEmpty()) {
-        PlatformKeychain::storePassword("r64u", host, passwordEdit_->text());
-    }
+    const QString host = hostEdit_->text().trimmed();
+    savedDevice_->setHost(host);
+    savedDevice_->setPassword(host, passwordEdit_->text());
 
     settings.remove("device/password");
 
@@ -199,6 +214,57 @@ void PreferencesDialog::onAccept()
 void PreferencesDialog::onTestConnection()
 {
     connectionTester_->startTest(hostEdit_->text().trimmed(), passwordEdit_->text());
+}
+
+void PreferencesDialog::setDeviceDiscovery(IDeviceDiscoveryService *discovery)
+{
+    discovery_ = discovery;
+    findButton_->setVisible(discovery_ != nullptr);
+}
+
+void PreferencesDialog::onFindDevices()
+{
+    auto *finder = new DeviceFinderDialog(discovery_, hostEdit_->text().trimmed(), this);
+    finder->setAttribute(Qt::WA_DeleteOnClose);
+    connect(finder, &QDialog::accepted, this, [this, finder]() {
+        useFoundDevice(finder->selectedDevice(), finder->selectedAddress());
+    });
+    finder->open();
+}
+
+void PreferencesDialog::useFoundDevice(const devicediscoverycore::DiscoveredDevice &device,
+                                       const QString &address)
+{
+    if (address.isEmpty()) {
+        return;
+    }
+
+    passwordEdit_->setText(passwordFor(device, address));  // reads the host being replaced
+    hostEdit_->setText(address);
+
+    const bool passwordMissing = device.passwordProtected && passwordEdit_->text().isEmpty();
+    deviceLayout_->setRowVisible(passwordHint_, passwordMissing);
+    if (passwordMissing) {
+        passwordEdit_->setFocus();
+    }
+}
+
+QString PreferencesDialog::passwordFor(const devicediscoverycore::DiscoveredDevice &device,
+                                       const QString &address) const
+{
+    const QString currentHost = hostEdit_->text().trimmed();
+    const QString knownId = savedDevice_->identityAt(currentHost).uniqueId;
+    const bool canCompareIds = !knownId.isEmpty() && !device.uniqueId.isEmpty();
+    const bool isCurrentDevice =
+        canCompareIds ? device.uniqueId == knownId : device.addresses.contains(currentHost);
+
+    if (isCurrentDevice && !passwordEdit_->text().isEmpty()) {
+        return passwordEdit_->text();
+    }
+    if (!isCurrentDevice && address == currentHost) {
+        return {};  // Another device has taken over the address; the stored password is not its own
+    }
+    return savedDevice_->password(address);
 }
 
 void PreferencesDialog::setSonglengthsDatabase(SonglengthsDatabaseService *database)

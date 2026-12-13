@@ -28,6 +28,7 @@ Available for:
 - **Create folders** on the device
 - **Reset** the C64 machine
 - **Type and play from your own keyboard** while watching the C64 in the View screen ([see below](#using-your-keyboard-as-the-c64s))
+- **Find devices** on your network, so you need not know their address, and follow your device when its address changes
 - **Test connection** to verify device connectivity before saving preferences
 - **Secure password storage** using macOS Keychain (Windows Credential Manager coming soon)
 
@@ -45,10 +46,20 @@ Available for:
 
 1. Download and run r64u
 2. Go to **File > Preferences** (or click Preferences in the toolbar)
-3. Enter your device's IP address or hostname
+3. Click **Find Devices...** and double-click your device, or type its IP address or hostname yourself
 4. Click **Test Connection** to verify connectivity
 5. Click **OK** to save (password is stored securely in your system keychain)
 6. Click **Connect** and enjoy!
+
+If **Find Devices...** does not list your device:
+
+- Check that it is switched on and connected, wired or by Wi-Fi, to the same network as your computer.
+- An Ultimate 64 or 1541 Ultimate II needs firmware 3.11 or newer to be found.
+- Look in the device's Network Settings whether the **Ultimate Ident Service** is enabled.
+- Your computer's firewall may block the answers. On a Mac, allow r64u under **System Settings > Privacy & Security > Local Network**.
+- You can always type the address instead.
+
+A device with both a wired and a Wi-Fi connection is listed once, and you choose which address to use. Streaming video needs the wired one.
 
 ## Using Your Keyboard as the C64's
 
@@ -90,7 +101,6 @@ cmake --build build
 ## Roadmap
 
 Features planned for future releases:
-- Device discovery (mDNS/Bonjour)
 - Disk image content browsing (view D64 contents without mounting)
 - SID metadata display (title, author from HVSC)
 - Drag and drop support

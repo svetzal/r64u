@@ -6,13 +6,14 @@
 #include "services/configurationservice.h"
 #include "services/deviceactionservice.h"
 #include "services/deviceconnectionmanager.h"
+#include "services/devicerelocationcoordinator.h"
 #include "services/errorhandler.h"
 #include "services/explorepanelservices.h"
 #include "services/favoritesservice.h"
 #include "services/filepreviewservice.h"
 #include "services/gamebase64service.h"
 #include "services/hvscmetadataservice.h"
-#include "services/platformkeychain.h"
+#include "services/idevicediscoveryservice.h"
 #include "services/playlistservice.h"
 #include "services/remotefileoperations.h"
 #include "services/screenshotservice.h"
@@ -114,6 +115,7 @@ void MainWindow::destroyServiceUsersThenServices()
         disconnect(service, nullptr, this, nullptr);
     }
 
+    delete relocationCoordinator_;   // device connection and discovery
     delete panelCoordinator_;        // panels and services
     delete connectionUiController_;  // device connection, status widget, toolbar and menu actions
     delete preferencesDialog_;       // metadata services
@@ -128,6 +130,7 @@ void MainWindow::closeEvent(QCloseEvent *event)
     // unreachable device refusing the stop commands) are logged and shown in
     // the status bar, but a modal dialog would stall the quit.
     errorHandler_->setPresenter(nullptr);
+    relocationCoordinator_->setEnabled(false);
 
     // The device streams until told to stop, and it can only be told while the
     // event loop runs; once it has exited, the stop commands never leave.
@@ -284,11 +287,22 @@ void MainWindow::setupPanels(ServiceFactory *services)
 
 void MainWindow::setupConnections()
 {
-    // Route all error signals through the centralized error handler
+    relocationCoordinator_ = new DeviceRelocationCoordinator(
+        deviceConnection_, services_->deviceDiscovery(), &savedDevice_, &relocationPrompt_, this);
+    connect(relocationCoordinator_, &DeviceRelocationCoordinator::lookingForDevice, this,
+            [this](const QString &deviceName) {
+                statusMessageService_->showInfo(
+                    tr("Looking for %1 on the network...").arg(deviceName));
+            });
+
+    // Route all error signals through the centralized error handler. The connection's own
+    // errors come by way of the relocation coordinator, so the connection is not a source.
+    errorHandler_->registerSource(relocationCoordinator_);
+    errorHandler_->registerSource(services_->deviceDiscovery());
     StreamingService *ss = viewPanel_->streamingService();
     errorHandler_->connectSources(
-        deviceConnection_, deviceConnection_->restClient(), remoteFileModel_,
-        deviceConnection_->ftpClient(), filePreviewService_, configFileLoader_, transferService_,
+        nullptr, deviceConnection_->restClient(), remoteFileModel_, deviceConnection_->ftpClient(),
+        filePreviewService_, configFileLoader_, transferService_,
         metadataBundle_.songlengthsDatabase, metadataBundle_.hvscMetadataService,
         metadataBundle_.gameBase64Service, transferPanel_->fileOperations(), ss,
         ss ? ss->audioPlayback() : nullptr, viewPanel_->recordingService(),
@@ -387,13 +401,10 @@ void MainWindow::updateWindowTitle()
 void MainWindow::loadSettings()
 {
     QSettings settings;
-    const QString host = settings.value("device/host").toString();
     const bool autoConnect = settings.value("device/autoConnect", false).toBool();
 
-    if (!host.isEmpty()) {
-        const QString password = PlatformKeychain::retrievePassword("r64u", host);
-        deviceConnection_->setHost(host);
-        deviceConnection_->setPassword(password);
+    if (!savedDevice_.host().isEmpty()) {
+        useSavedDevice();
 
         if (autoConnect) {
             QTimer::singleShot(500, this, &MainWindow::onConnect);
@@ -427,32 +438,37 @@ void MainWindow::saveSettings()
     configPanel_->saveSettings();
 }
 
+void MainWindow::useSavedDevice()
+{
+    const QString host = savedDevice_.host();
+    deviceConnection_->setHost(host);
+    deviceConnection_->setPassword(savedDevice_.password(host));
+}
+
 // Slots
 
 void MainWindow::onPreferences()
 {
-    if (!preferencesDialog_) {
-        preferencesDialog_ = new PreferencesDialog(this);
+    if (preferencesDialog_) {
+        preferencesDialog_->loadSettings();  // the address may have changed since
+    } else {
+        preferencesDialog_ = new PreferencesDialog(&savedDevice_, this);
+        preferencesDialog_->setDeviceDiscovery(services_->deviceDiscovery());
         preferencesDialog_->setSonglengthsDatabase(metadataBundle_.songlengthsDatabase);
         preferencesDialog_->setHVSCMetadataService(metadataBundle_.hvscMetadataService);
         preferencesDialog_->setGameBase64Service(metadataBundle_.gameBase64Service);
     }
 
+    relocationCoordinator_->setEnabled(false);  // the user is choosing the device here
     if (preferencesDialog_->exec() == QDialog::Accepted) {
-        QSettings settings;
-        const QString host = settings.value("device/host").toString();
-        const QString password = PlatformKeychain::retrievePassword("r64u", host);
-        deviceConnection_->setHost(host);
-        deviceConnection_->setPassword(password);
+        useSavedDevice();
     }
+    relocationCoordinator_->setEnabled(true);
 }
 
 void MainWindow::onConnect()
 {
-    QSettings settings;
-    const QString host = settings.value("device/host").toString();
-
-    if (host.isEmpty()) {
+    if (savedDevice_.host().isEmpty()) {
         QMessageBox::warning(
             this, tr("Connection Error"),
             tr("No host configured. Please set the device address in Preferences."));
@@ -460,8 +476,7 @@ void MainWindow::onConnect()
         return;
     }
 
-    deviceConnection_->setHost(host);
-    deviceConnection_->setPassword(PlatformKeychain::retrievePassword("r64u", host));
+    useSavedDevice();
     deviceConnection_->connectToDevice();
 }
 

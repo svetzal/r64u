@@ -12,6 +12,28 @@ For the formal OpenAPI 3.1 specification, see [c64-openapi.yaml](c64-openapi.yam
 - **Authentication:** Optional `X-Password` header when network password is configured
 - **Response Format:** JSON with `errors` array (empty on success)
 
+## Finding Devices (Ident Service)
+
+Not part of the REST API, but it leads to it: firmware 3.11+ answers a UDP datagram to port 64, also one sent to a broadcast address, so a client can find devices without knowing their address. It can be turned off with "Ultimate Ident Service" in the device's Network Settings.
+
+- **Request:** the text `json` followed by a token of up to 32 bytes, for example `jsontok123`
+- **Reply:** a JSON object, sent from port 64 to the port the request came from, with the token in `your_string`
+
+```json
+{
+  "product": "C64 Ultimate (V1.50) 1.2.1",
+  "firmware_version": "1.2.1",
+  "fpga_version": "126",
+  "core_version": "1.50",
+  "hostname": "C64-Ultimate-464436",
+  "menu_header": "*** C64 Ultimate (V1.50) 1.2.1 ***",
+  "your_string": "tok123",
+  "unique_id": "633661"
+}
+```
+
+`unique_id` is optional and has the same value as in `/v1/info`. `password_protected` (boolean) is optional. Cartridges send no `core_version`. A device with a wired and a Wi-Fi address may answer from both.
+
 ## Endpoints by Category
 
 ### Device Information

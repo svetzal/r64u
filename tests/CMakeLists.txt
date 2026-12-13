@@ -512,6 +512,10 @@ endif()
 # DeviceConnectionManager tests - tests state machine using real clients with signal injection
 add_executable(test_deviceconnectionmanager
     test_deviceconnectionmanager.cpp
+    mocks/mockrestclient.cpp
+    mocks/mockrestclient.h
+    ${MOCK_FTP_SOURCES}
+    ${MOCK_FTP_HEADERS}
     ${IERROREMITTER_SOURCES}
     ${CMAKE_SOURCE_DIR}/src/utils/logging.cpp
     ${CMAKE_SOURCE_DIR}/src/services/deviceconnectionmanager.cpp
@@ -528,6 +532,7 @@ add_executable(test_deviceconnectionmanager
 )
 
 target_include_directories(test_deviceconnectionmanager PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_SOURCE_DIR}/src
 )
 
@@ -732,6 +737,164 @@ add_test(NAME VideoStreamReceiverServiceTest COMMAND test_videostreamreceiverser
 if(BUILD_COVERAGE)
     add_coverage_target(videostreamreceiverservice test_videostreamreceiverservice)
     add_dependencies(coverage coverage_videostreamreceiverservice)
+endif()
+
+# DeviceDiscoveryCore tests - ident service requests, replies and de-duplication
+add_executable(test_devicediscoverycore
+    test_devicediscoverycore.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/devicediscoverycore.cpp
+)
+
+target_include_directories(test_devicediscoverycore PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_SOURCE_DIR}/src
+)
+
+target_link_libraries(test_devicediscoverycore PRIVATE
+    Qt6::Core
+    Qt6::Network
+    Qt6::Test
+)
+
+add_test(NAME DeviceDiscoveryCoreTest COMMAND test_devicediscoverycore)
+
+if(BUILD_COVERAGE)
+    add_coverage_target(devicediscoverycore test_devicediscoverycore)
+    add_dependencies(coverage coverage_devicediscoverycore)
+endif()
+
+# DeviceDiscoveryService tests - searches among fake devices on the loopback interface
+add_executable(test_devicediscoveryservice
+    test_devicediscoveryservice.cpp
+    fakes/fakeidentdevice.h
+    fakes/firetimer.h
+    mocks/mocknetworkinterfaceprovider.h
+    ${IERROREMITTER_SOURCES}
+    ${CMAKE_SOURCE_DIR}/src/utils/logging.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/idevicediscoveryservice.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/devicediscoveryservice.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/devicediscoverycore.cpp
+)
+
+target_include_directories(test_devicediscoveryservice PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_SOURCE_DIR}/src
+)
+
+target_link_libraries(test_devicediscoveryservice PRIVATE
+    Qt6::Core
+    Qt6::Network
+    Qt6::Test
+)
+
+add_test(NAME DeviceDiscoveryServiceTest COMMAND test_devicediscoveryservice)
+
+if(BUILD_COVERAGE)
+    add_coverage_target(devicediscoveryservice test_devicediscoveryservice)
+    add_dependencies(coverage coverage_devicediscoveryservice)
+endif()
+
+# SavedDeviceService tests - host, password and identity of the saved device
+add_executable(test_saveddeviceservice
+    test_saveddeviceservice.cpp
+    ${CMAKE_SOURCE_DIR}/src/utils/logging.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/saveddeviceservice.cpp
+)
+
+target_include_directories(test_saveddeviceservice PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_SOURCE_DIR}/src
+)
+
+target_link_libraries(test_saveddeviceservice PRIVATE
+    Qt6::Core
+    Qt6::Test
+)
+
+add_test(NAME SavedDeviceServiceTest COMMAND test_saveddeviceservice)
+
+if(BUILD_COVERAGE)
+    add_coverage_target(saveddeviceservice test_saveddeviceservice)
+    add_dependencies(coverage coverage_saveddeviceservice)
+endif()
+
+# DeviceRelocationCoordinator tests - following the saved device to a new address
+add_executable(test_devicerelocationcoordinator
+    test_devicerelocationcoordinator.cpp
+    fakes/firetimer.h
+    mocks/mockdevicediscoveryservice.cpp
+    mocks/mockdevicediscoveryservice.h
+    mocks/mockrelocationprompt.h
+    mocks/mockrestclient.cpp
+    mocks/mockrestclient.h
+    ${MOCK_FTP_SOURCES}
+    ${MOCK_FTP_HEADERS}
+    ${IERROREMITTER_SOURCES}
+    ${CMAKE_SOURCE_DIR}/src/utils/logging.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/devicerelocationcoordinator.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/saveddeviceservice.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/idevicediscoveryservice.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/devicediscoverycore.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/deviceconnectionmanager.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/irestclient.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/c64urestclient.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/c64inputcore.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/restresponsecore.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/iftpclient.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/c64uftpclient.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/ftpcore.cpp
+    ${CMAKE_SOURCE_DIR}/src/ftp/ftpcommandqueue.cpp
+    ${CMAKE_SOURCE_DIR}/src/ftp/ftptransferstate.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/ftpresponsehandler.cpp
+)
+
+target_include_directories(test_devicerelocationcoordinator PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_SOURCE_DIR}/src
+)
+
+target_link_libraries(test_devicerelocationcoordinator PRIVATE
+    Qt6::Core
+    Qt6::Network
+    Qt6::Test
+)
+
+add_test(NAME DeviceRelocationCoordinatorTest COMMAND test_devicerelocationcoordinator)
+
+if(BUILD_COVERAGE)
+    add_coverage_target(devicerelocationcoordinator test_devicerelocationcoordinator)
+    add_dependencies(coverage coverage_devicerelocationcoordinator)
+endif()
+
+# DeviceFinderDialog tests - listing and picking devices, with a mock search
+add_executable(test_devicefinderdialog
+    test_devicefinderdialog.cpp
+    mocks/mockdevicediscoveryservice.cpp
+    mocks/mockdevicediscoveryservice.h
+    ${IERROREMITTER_SOURCES}
+    ${CMAKE_SOURCE_DIR}/src/services/idevicediscoveryservice.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/devicediscoverycore.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/devicefinderdialog.cpp
+)
+
+target_include_directories(test_devicefinderdialog PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_SOURCE_DIR}/src
+)
+
+target_link_libraries(test_devicefinderdialog PRIVATE
+    Qt6::Core
+    Qt6::Gui
+    Qt6::Widgets
+    Qt6::Network
+    Qt6::Test
+)
+
+add_test(NAME DeviceFinderDialogTest COMMAND test_devicefinderdialog)
+
+if(BUILD_COVERAGE)
+    add_coverage_target(devicefinderdialog test_devicefinderdialog)
+    add_dependencies(coverage coverage_devicefinderdialog)
 endif()
 
 # FilePreviewService tests - uses MockFtpClient via interface injection
@@ -3071,6 +3234,9 @@ add_executable(test_servicefactory
     stubs/errorsourceconnector_stub.cpp
     stubs/streamingservice_stub.cpp
     ${CMAKE_SOURCE_DIR}/src/utils/logging.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/idevicediscoveryservice.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/devicediscoveryservice.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/devicediscoverycore.cpp
     ${CMAKE_SOURCE_DIR}/src/services/servicefactory.cpp
     ${CMAKE_SOURCE_DIR}/src/services/configurationservice.cpp
     ${CMAKE_SOURCE_DIR}/src/services/deviceactionservice.cpp
@@ -3971,6 +4137,12 @@ add_executable(test_preferencesdialog
     ${CMAKE_SOURCE_DIR}/src/core/videoframeplayout.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/c64screenwidget.cpp
     ${CMAKE_SOURCE_DIR}/src/core/c64screencore.cpp
+    mocks/mockdevicediscoveryservice.cpp
+    mocks/mockdevicediscoveryservice.h
+    ${CMAKE_SOURCE_DIR}/src/services/idevicediscoveryservice.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/devicediscoverycore.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/saveddeviceservice.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/devicefinderdialog.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/preferencesdialog.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/connectiontesthandler.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/databasedownloadcontroller.cpp
@@ -3983,16 +4155,6 @@ add_executable(test_preferencesdialog
     ${CMAKE_SOURCE_DIR}/src/services/hvscmetadataservice.h
     ${CMAKE_SOURCE_DIR}/src/services/gamebase64service.h
 )
-
-if(APPLE)
-    target_sources(test_preferencesdialog PRIVATE
-        ${CMAKE_SOURCE_DIR}/src/services/platformkeychain_mac.mm
-    )
-else()
-    target_sources(test_preferencesdialog PRIVATE
-        ${CMAKE_SOURCE_DIR}/src/services/platformkeychain_stub.cpp
-    )
-endif()
 
 target_include_directories(test_preferencesdialog PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
@@ -4007,13 +4169,6 @@ target_link_libraries(test_preferencesdialog PRIVATE
     Qt6::Network
     Qt6::Sql
 )
-
-if(APPLE)
-    target_link_libraries(test_preferencesdialog PRIVATE
-        "-framework Security"
-        "-framework Foundation"
-    )
-endif()
 
 add_test(NAME PreferencesDialogTest COMMAND test_preferencesdialog)
 
@@ -4218,6 +4373,13 @@ add_executable(test_mainwindow
     ${CMAKE_SOURCE_DIR}/src/core/hvscparser.cpp
     ${CMAKE_SOURCE_DIR}/src/services/hvscmetadataservice.cpp
     ${CMAKE_SOURCE_DIR}/src/services/gamebase64service.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/idevicediscoveryservice.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/devicediscoveryservice.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/devicediscoverycore.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/saveddeviceservice.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/devicerelocationcoordinator.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/devicefinderdialog.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/qmessageboxrelocationprompt.cpp
     ${CMAKE_SOURCE_DIR}/src/services/servicefactory.cpp
     ${CMAKE_SOURCE_DIR}/src/services/configurationservice.cpp
     ${CMAKE_SOURCE_DIR}/src/services/deviceactionservice.cpp

@@ -2,6 +2,9 @@
 #define MAINWINDOW_H
 
 #include "services/metadataservicebundle.h"
+#include "services/saveddeviceservice.h"
+#include "services/systemcredentialstore.h"
+#include "ui/qmessageboxrelocationprompt.h"
 
 #include <QMainWindow>
 #include <QProgressBar>
@@ -10,6 +13,7 @@
 
 class PreferencesDialog;
 class DeviceConnectionManager;
+class DeviceRelocationCoordinator;
 class RemoteFileModel;
 class TransferQueue;
 class ConfigFileLoaderService;
@@ -86,6 +90,8 @@ private:
     void setupStatusBar();
     void setupPanels(ServiceFactory *services);
     void setupConnections();
+    /// Points the connection at the saved device, with its password.
+    void useSavedDevice();
     void switchToMode(Mode mode);
     void setFullScreen(bool on);
     void updateWindowTitle();
@@ -96,6 +102,12 @@ private:
     Mode currentMode_ = Mode::ExploreRun;
     bool fullScreen_ = false;
     Qt::WindowStates stateBeforeFullScreen_ = Qt::WindowNoState;
+
+    // The device r64u connects to
+    SystemCredentialStore credentialStore_;
+    SavedDeviceService savedDevice_{&credentialStore_};
+    QMessageBoxRelocationPrompt relocationPrompt_{this};
+    DeviceRelocationCoordinator *relocationCoordinator_ = nullptr;
 
     // Services (owned by services_, shared with panels)
     ServiceFactory *services_ = nullptr;

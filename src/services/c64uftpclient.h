@@ -221,6 +221,7 @@ private:
     void resetTransferState();
     void performDisconnectCleanup();
     void resetCommandTracking();
+    void abandonControlConnection();
     void abortDataConnection();
     /// Opens the ".part" file a download is written to; nullptr if it cannot be created.
     [[nodiscard]] static std::shared_ptr<QFile> openPartialDownload(const QString &localPath);

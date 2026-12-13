@@ -6,6 +6,7 @@
 #include "services/configurationservice.h"
 #include "services/deviceactionservice.h"
 #include "services/deviceconnectionmanager.h"
+#include "services/devicediscoveryservice.h"
 #include "services/errorhandler.h"
 #include "services/favoritesservice.h"
 #include "services/filepreviewservice.h"
@@ -50,6 +51,7 @@ ServiceFactory::ServiceFactory(QObject *parent) : QObject(parent)
 
     configurationService_ = new ConfigurationService(deviceConnection_, this);
     deviceActionService_ = new DeviceActionService(deviceConnection_, this);
+    deviceDiscovery_ = new DeviceDiscoveryService(this);
     remoteFileOperations_ = new RemoteFileOperationsService(deviceConnection_->ftpClient(), this);
     systemCommandController_ =
         new SystemCommandController(deviceConnection_->restClient(), statusMessageService_, this);
@@ -153,6 +155,11 @@ ConfigurationService *ServiceFactory::configurationService() const
 DeviceActionService *ServiceFactory::deviceActionService() const
 {
     return deviceActionService_;
+}
+
+IDeviceDiscoveryService *ServiceFactory::deviceDiscovery() const
+{
+    return deviceDiscovery_;
 }
 
 RemoteFileOperationsService *ServiceFactory::remoteFileOperations() const

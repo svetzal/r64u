@@ -22,6 +22,7 @@ class HVSCMetadataService;
 class GameBase64Service;
 class ConfigurationService;
 class DeviceActionService;
+class IDeviceDiscoveryService;
 class RemoteFileOperationsService;
 class SystemCommandController;
 
@@ -90,6 +91,8 @@ public:
     [[nodiscard]] ConfigurationService *configurationService() const;
     /// @brief Returns the device action service (play/run/mount).
     [[nodiscard]] DeviceActionService *deviceActionService() const;
+    /// @brief Returns the service that finds devices on the local network.
+    [[nodiscard]] IDeviceDiscoveryService *deviceDiscovery() const;
     /// @brief Returns the remote file operations service.
     [[nodiscard]] RemoteFileOperationsService *remoteFileOperations() const;
     /// @brief Returns the system command controller.
@@ -118,6 +121,7 @@ private:
     GameBase64Service *gameBase64Service_ = nullptr;
     ConfigurationService *configurationService_ = nullptr;
     DeviceActionService *deviceActionService_ = nullptr;
+    IDeviceDiscoveryService *deviceDiscovery_ = nullptr;
     RemoteFileOperationsService *remoteFileOperations_ = nullptr;
     SystemCommandController *systemCommandController_ = nullptr;
 };

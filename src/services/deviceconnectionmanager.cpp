@@ -233,12 +233,17 @@ void DeviceConnectionManager::onRestConnectionError(const QString &error)
             emit errorReported(ErrorCategory::Connection, ErrorSeverity::Critical,
                                tr("Connection Error"), tr("REST connection failed: %1").arg(error));
         }
-    } else if (state_ == ConnectionState::Connected && autoReconnect_) {
+        return;
+    }
+
+    if (state_ == ConnectionState::Connected && autoReconnect_) {
         // Connection lost, try to reconnect
         if (tryTransitionTo(ConnectionState::Reconnecting)) {
             startReconnect();
         }
     }
+    emit errorReported(ErrorCategory::Connection, ErrorSeverity::Warning, tr("Connection Error"),
+                       error);
 }
 
 void DeviceConnectionManager::onRestOperationFailed(const QString &operation, const QString &error)
@@ -351,5 +356,6 @@ void DeviceConnectionManager::onReconnectTimer()
     connectingInProgress_ = true;
 
     restClient_->getInfo();
+    ftpClient_->disconnect();  // it can still look connected to a device that went away
     ftpClient_->connectToHost();
 }

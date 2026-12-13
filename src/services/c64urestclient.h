@@ -153,6 +153,9 @@ private:
     /// Reads a reply's JSON body into @p json. Returns the error text, empty on success.
     [[nodiscard]] static QString readReply(QNetworkReply *reply, QJsonObject &json);
 
+    /// Ends the pending requests for @p operation without reporting them.
+    void abandonRequests(const QString &operation);
+
     void sendGetRequest(const QString &endpoint, const QString &operation);
     void sendPutRequest(const QString &endpoint, const QString &operation,
                         const QByteArray &data = QByteArray());

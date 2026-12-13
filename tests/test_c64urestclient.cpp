@@ -139,6 +139,40 @@ private slots:
         QCOMPARE(startFailed.first().at(1).toString(), QString("No Operational Network Interface"));
     }
 
+    void testGetInfo_replacesOneStillUnanswered_withoutReportingTheOldOne()
+    {
+        // As when the user leaves an address that does not answer for one that does
+        QTcpServer silent;
+        QVERIFY(silent.listen(QHostAddress::LocalHost, 0));
+        FakeRestDevice device;
+        device.setAnswer("200 OK", R"({"product":"Ultimate 64","errors":[]})");
+        QSignalSpy infoReceived(client, &IRestClient::infoReceived);
+        QSignalSpy connectionErrors(client, &IRestClient::connectionError);
+        QSignalSpy failures(client, &IRestClient::operationFailed);
+
+        client->setHost(QStringLiteral("127.0.0.1:%1").arg(silent.serverPort()));
+        client->getInfo();
+        QTRY_VERIFY(silent.hasPendingConnections());
+        const QTcpSocket *unanswered = silent.nextPendingConnection();
+
+        client->setHost(device.url());
+        client->getInfo();
+
+        QTRY_COMPARE(infoReceived.count(), 1);
+        QTRY_COMPARE(unanswered->state(), QAbstractSocket::UnconnectedState);
+        QCOMPARE(connectionErrors.count(), 0);
+        QCOMPARE(failures.count(), 0);
+    }
+
+    void testConnectionError_isLeftToTheConnectionManagerToReport()
+    {
+        QSignalSpy reports(client, &IErrorEmitter::errorReported);
+
+        emit client->connectionError("Connection refused");
+
+        QCOMPARE(reports.count(), 0);
+    }
+
     void testStartStream_unreachableDevice_isNotAConnectionError()
     {
         quint16 closedPort = 0;

@@ -72,6 +72,8 @@ set(SOURCES
     src/ui/databasedownloadcontroller.cpp
     src/ui/databasedownloadview.cpp
     src/ui/connectiontesthandler.cpp
+    src/ui/devicefinderdialog.cpp
+    src/ui/qmessageboxrelocationprompt.cpp
     src/ui/previewcoordinator.cpp
     src/ui/panelcoordinator.cpp
     src/ui/connectionuicontroller.cpp
@@ -90,6 +92,10 @@ set(SOURCES
     src/services/iftpclient.cpp
     src/services/c64uftpclient.cpp
     src/services/deviceconnectionmanager.cpp
+    src/services/saveddeviceservice.cpp
+    src/services/idevicediscoveryservice.cpp
+    src/services/devicediscoveryservice.cpp
+    src/services/devicerelocationcoordinator.cpp
     src/services/configfileloaderservice.cpp
     src/services/filepreviewservice.cpp
     src/services/transferservice.cpp
@@ -129,6 +135,7 @@ set(SOURCES
     src/ftp/ftptransferstate.cpp
     src/services/ftpresponsehandler.cpp
     src/core/streamadvicecore.cpp
+    src/core/devicediscoverycore.cpp
     src/core/c64inputcore.cpp
     src/core/hostkeycore.cpp
     src/core/restresponsecore.cpp
@@ -221,6 +228,8 @@ set(HEADERS
     src/ui/systemtoolbarbuilder.h
     src/ui/databasedownloadcontroller.h
     src/ui/connectiontesthandler.h
+    src/ui/devicefinderdialog.h
+    src/ui/qmessageboxrelocationprompt.h
     src/ui/idetailsdisplay.h
     src/ui/ipanel.h
     src/ui/previewcoordinator.h
@@ -247,6 +256,11 @@ set(HEADERS
     src/services/c64urestclient.h
     src/services/c64uftpclient.h
     src/services/deviceconnectionmanager.h
+    src/services/saveddeviceservice.h
+    src/services/idevicediscoveryservice.h
+    src/services/devicediscoveryservice.h
+    src/services/irelocationprompt.h
+    src/services/devicerelocationcoordinator.h
     src/services/configfileloaderservice.h
     src/services/filepreviewservice.h
     src/services/transferservice.h
@@ -286,6 +300,7 @@ set(HEADERS
     src/ftp/ftpcommandqueue.h
     src/ftp/ftptransferstate.h
     src/core/streamadvicecore.h
+    src/core/devicediscoverycore.h
     src/core/c64inputcore.h
     src/core/hostkeycore.h
     src/core/restresponsecore.h

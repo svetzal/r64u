@@ -11,6 +11,8 @@
  * - Guard conditions on connectToDevice() and disconnectFromDevice()
  */
 
+#include "mocks/mockftpclient.h"
+#include "mocks/mockrestclient.h"
 #include "services/deviceconnectionmanager.h"
 #include "services/ierroremitter.h"
 
@@ -405,6 +407,53 @@ private slots:
 
         QCOMPARE(conn->state(), DeviceConnectionManager::ConnectionState::Disconnected);
         QCOMPARE(errorSpy.count(), 1);
+    }
+
+    void testError_connectionLostWhileConnected_isReportedWithoutADialog()
+    {
+        conn->setAutoReconnect(true);
+        conn->connectToDevice();
+        emit conn->restClient()->infoReceived(DeviceInfo());
+        emit conn->ftpClient()->connected();
+        QSignalSpy errorSpy(conn, &IErrorEmitter::errorReported);
+
+        emit conn->restClient()->connectionError("Connection lost");
+
+        // Reconnecting comes first; only giving up deserves a dialog
+        QCOMPARE(conn->state(), DeviceConnectionManager::ConnectionState::Reconnecting);
+        QCOMPARE(errorSpy.count(), 1);
+        QCOMPARE(errorSpy.first().at(1).value<ErrorSeverity>(), ErrorSeverity::Warning);
+        QVERIFY(errorSpy.first().at(3).toString().contains("Connection lost"));
+    }
+
+    void testReconnect_startsTheFtpConnectionAfresh()
+    {
+        // When the device stops answering, its FTP connection can still look established,
+        // and a connected client refuses to connect again
+        auto *rest = new MockRestClient();
+        auto *ftp = new MockFtpClient();
+        DeviceConnectionManager manager(rest, ftp);
+        manager.setHost("192.168.1.64");
+        manager.connectToDevice();
+        rest->mockEmitInfoReceived(DeviceInfo());
+        ftp->mockSetConnected(true);
+        rest->mockEmitConnectionError("Connection lost");
+        QCOMPARE(manager.state(), DeviceConnectionManager::ConnectionState::Reconnecting);
+
+        QMetaObject::invokeMethod(&manager, "onReconnectTimer");
+
+        QCOMPARE(ftp->state(), IFtpClient::State::Disconnected);
+    }
+
+    void testError_requestFailingOutsideAnAttempt_isStillReported()
+    {
+        QSignalSpy errorSpy(conn, &IErrorEmitter::errorReported);
+
+        emit conn->restClient()->connectionError("Host unreachable");
+
+        QCOMPARE(conn->state(), DeviceConnectionManager::ConnectionState::Disconnected);
+        QCOMPARE(errorSpy.count(), 1);
+        QCOMPARE(errorSpy.first().at(1).value<ErrorSeverity>(), ErrorSeverity::Warning);
     }
 
     // === Device Info Tests ===
