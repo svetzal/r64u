@@ -7,12 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-12
+
 ### Added
 - **Your keyboard is the C64's keyboard** - in the View screen, keys now go down and up on the C64 as you press and release them, so games that read the keyboard work, keys can be held, and held keys repeat as they do on a C64; this needs a C64 Ultimate or Ultimate 64 with firmware that has the `machine:input` command, while older firmware and cartridges keep working as before, for BASIC and programs like it only
 - Keys for what a modern keyboard lacks: Esc is RUN/STOP (in full screen it still leaves full screen), Page Up is RESTORE, Control is CTRL, and Alt or Option is the Commodore key; `£` types a pound sign, as `\` already did
+- Held keys are let go on the C64 when the View screen loses the keyboard, streaming stops, the device disconnects or r64u quits
 - **Find your device on the network** - Find Devices in Preferences lists the Ultimate devices that answer, with their name, firmware and address, and fills in the address of the one you choose; a device with both a wired and a Wi-Fi address is listed once, and when nothing answers it says what to check ([#5](https://github.com/svetzal/r64u/issues/5))
 - When your device cannot be reached because its address has changed, r64u looks for it on the network and offers to connect to it at its new address, keeping its password
-- Held keys are let go on the C64 when the View screen loses the keyboard, streaming stops, the device disconnects or r64u quits
 
 ### Fixed
 - On a Mac, **Settings...** in the app menu opens Preferences; as "Preferences..." it led to the Config screen instead, and Config Mode was missing from the View menu
@@ -385,7 +387,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - macOS code signing and notarization
 - Multi-platform builds (macOS, Linux, Windows)
 
-[Unreleased]: https://github.com/svetzal/r64u/compare/v0.13.0...HEAD
+[Unreleased]: https://github.com/svetzal/r64u/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/svetzal/r64u/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/svetzal/r64u/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/svetzal/r64u/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/svetzal/r64u/compare/v0.10.0...v0.11.0
