@@ -229,6 +229,21 @@ private slots:
         QCOMPARE(discovery.mockLastHosts(), QStringList{"c64u"});
     }
 
+    /// A finder that outlives Preferences is off the screen, yet keeps every click from the app.
+    void testFindDevices_closesWithPreferences()
+    {
+        PreferencesDialog dialog(&savedDevice_);
+        MockDeviceDiscoveryService discovery;
+        dialog.setDeviceDiscovery(&discovery);
+        dialog.open();
+        dialog.findChild<QPushButton *>("FindDevicesButton")->click();
+        QVERIFY(qobject_cast<DeviceFinderDialog *>(QApplication::activeModalWidget()));
+
+        dialog.reject();
+
+        QCOMPARE(QApplication::activeModalWidget(), nullptr);
+    }
+
     void testPick_fillsInTheHost_withoutSavingIt()
     {
         PreferencesDialog dialog(&savedDevice_);

@@ -229,6 +229,8 @@ void PreferencesDialog::onFindDevices()
     connect(finder, &QDialog::accepted, this, [this, finder]() {
         useFoundDevice(finder->selectedDevice(), finder->selectedAddress());
     });
+    // Left behind, it would be off the screen and still keep every click from the main window
+    connect(this, &QDialog::finished, finder, &QDialog::reject);
     finder->open();
 }
 
