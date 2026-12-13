@@ -7,7 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-12
+
 ### Added
+- **Your keyboard is the C64's keyboard** - in the View screen, keys now go down and up on the C64 as you press and release them, so games that read the keyboard work, keys can be held, and held keys repeat as they do on a C64; this needs a C64 Ultimate or Ultimate 64 with firmware that has the `machine:input` command, while older firmware and cartridges keep working as before, for BASIC and programs like it only
+- Keys for what a modern keyboard lacks: Esc is RUN/STOP (in full screen it still leaves full screen), Page Up is RESTORE, Control is CTRL, and Alt or Option is the Commodore key; `£` types a pound sign, as `\` already did
+- Held keys are let go on the C64 when the View screen loses the keyboard, streaming stops, the device disconnects or r64u quits
+- **Find your device on the network** - Find Devices in Preferences lists the Ultimate devices that answer, with their name, firmware and address, and fills in the address of the one you choose; a device with both a wired and a Wi-Fi address is listed once, and when nothing answers it says what to check ([#5](https://github.com/svetzal/r64u/issues/5))
+- When your device cannot be reached because its address has changed, r64u looks for it on the network and offers to connect to it at its new address, keeping its password
 - **Play games with a joystick** - turn on **Joystick** on the View toolbar, and the cursor keys move the C64's joystick while Space fires; directions and fire can be held and combined, all other keys still type on the C64, and the picture says "JOYSTICK 2" instead of "KEYS TO C64" ([#9](https://github.com/svetzal/r64u/issues/9))
 - The arrow next to **Joystick** chooses port 2, which most games use, or port 1; r64u remembers the port, but starts with the joystick off, so that typing works as before
 - The joystick needs a Commodore 64 Ultimate or Ultimate 64 with firmware that has the `machine:input` command; with any other device r64u says so, and the keys type again
@@ -18,20 +25,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - In a narrow window, a long device name in the toolbar is shortened to keep the connection status in view; point at the name to read all of it ([#10](https://github.com/svetzal/r64u/issues/10))
 
 ### Fixed
-- The drives on the Explore screen show a disk that was mounted or ejected outside r64u, such as from the Ultimate's own menu, within a few seconds, so it can be ejected from r64u; before, they stayed as they were until you clicked Refresh ([#8](https://github.com/svetzal/r64u/issues/8))
-- **A device with a network password works on Windows and Linux** - r64u now saves the password there, in the Windows Credential Manager or your Linux desktop's keyring (GNOME Keyring, KWallet or another Secret Service); before, it lost the password as soon as you closed Preferences and never sent it to the device ([#1](https://github.com/svetzal/r64u/issues/1))
-- When the password cannot be saved, on any computer, r64u says so and uses it until you quit, instead of silently going without it ([#1](https://github.com/svetzal/r64u/issues/1))
-
-## [0.14.0] - 2026-12-12
-
-### Added
-- **Your keyboard is the C64's keyboard** - in the View screen, keys now go down and up on the C64 as you press and release them, so games that read the keyboard work, keys can be held, and held keys repeat as they do on a C64; this needs a C64 Ultimate or Ultimate 64 with firmware that has the `machine:input` command, while older firmware and cartridges keep working as before, for BASIC and programs like it only
-- Keys for what a modern keyboard lacks: Esc is RUN/STOP (in full screen it still leaves full screen), Page Up is RESTORE, Control is CTRL, and Alt or Option is the Commodore key; `£` types a pound sign, as `\` already did
-- Held keys are let go on the C64 when the View screen loses the keyboard, streaming stops, the device disconnects or r64u quits
-- **Find your device on the network** - Find Devices in Preferences lists the Ultimate devices that answer, with their name, firmware and address, and fills in the address of the one you choose; a device with both a wired and a Wi-Fi address is listed once, and when nothing answers it says what to check ([#5](https://github.com/svetzal/r64u/issues/5))
-- When your device cannot be reached because its address has changed, r64u looks for it on the network and offers to connect to it at its new address, keeping its password
-
-### Fixed
 - On a Mac, **Settings...** in the app menu opens Preferences; as "Preferences..." it led to the Config screen instead, and Config Mode was missing from the View menu
 - Fast typing in the View screen no longer loses keys
 - A key press that does not reach the C64 is reported once, instead of again for every key
@@ -39,6 +32,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Reconnecting by itself after the connection was lost works when the device comes back; file access used to stay disconnected
 - Disconnecting, or connecting to another address, while r64u is still trying to connect no longer makes the next attempt fail
 - Preferences shows the saved settings each time it opens, not changes that were cancelled before
+- The drives on the Explore screen show a disk that was mounted or ejected outside r64u, such as from the Ultimate's own menu, within a few seconds, so it can be ejected from r64u; before, they stayed as they were until you clicked Refresh ([#8](https://github.com/svetzal/r64u/issues/8))
+- **A device with a network password works on Windows and Linux** - r64u now saves the password there, in the Windows Credential Manager or your Linux desktop's keyring (GNOME Keyring, KWallet or another Secret Service); before, it lost the password as soon as you closed Preferences and never sent it to the device ([#1](https://github.com/svetzal/r64u/issues/1))
+- When the password cannot be saved, on any computer, r64u says so and uses it until you quit, instead of silently going without it ([#1](https://github.com/svetzal/r64u/issues/1))
 
 ## [0.13.0] - 2026-12-12
 
