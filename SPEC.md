@@ -520,12 +520,11 @@ Payload: 192 stereo samples (16-bit signed, little-endian)
 
 ## Security Considerations ✅
 
-- ✅ Network password stored in OS keychain (macOS Keychain)
+- ✅ Network password stored in the macOS Keychain, the Windows Credential Manager or the Linux Secret Service (libsecret)
 - ✅ No plain-text password storage in config files
 - ✅ FTP credentials follow same secure storage pattern
 - ✅ All network communication is local network only (no internet exposure)
-- Windows Credential Manager support (stub implemented)
-- Linux libsecret support (stub implemented)
+- ✅ A password that cannot be saved is kept in memory until r64u quits
 
 ## Future Considerations
 
