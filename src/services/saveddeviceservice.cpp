@@ -1,7 +1,5 @@
 #include "saveddeviceservice.h"
 
-#include "utils/logging.h"
-
 #include <QSettings>
 
 namespace {
@@ -15,7 +13,8 @@ constexpr char KnownHostnameKey[] = "device/knownHostname";
 
 }  // namespace
 
-SavedDeviceService::SavedDeviceService(ICredentialStore *credentials) : credentials_(credentials)
+SavedDeviceService::SavedDeviceService(ICredentialStore *credentials, QObject *parent)
+    : IErrorEmitter(parent), credentials_(credentials)
 {
     Q_ASSERT(credentials_ && "ICredentialStore is required");
 }
@@ -32,7 +31,13 @@ void SavedDeviceService::setHost(const QString &host)
 
 QString SavedDeviceService::password(const QString &host) const
 {
-    return host.isEmpty() ? QString() : credentials_->retrievePassword(KeychainService, host);
+    if (host.isEmpty()) {
+        return {};
+    }
+    const auto unsaved = unsavedPasswords_.constFind(host);
+    return unsaved != unsavedPasswords_.constEnd()
+               ? *unsaved
+               : credentials_->retrievePassword(KeychainService, host);
 }
 
 void SavedDeviceService::setPassword(const QString &host, const QString &password)
@@ -40,9 +45,25 @@ void SavedDeviceService::setPassword(const QString &host, const QString &passwor
     if (host.isEmpty()) {
         return;
     }
-    if (!credentials_->storePassword(KeychainService, host, password)) {
-        qCDebug(LogConfig) << "The password was not stored: no credential store available";
+    if (credentials_->storePassword(KeychainService, host, password)) {
+        unsavedPasswords_.remove(host);
+        return;
     }
+    unsavedPasswords_.insert(host, password);
+    if (!password.isEmpty()) {
+        reportUnsavedPassword();
+    }
+}
+
+void SavedDeviceService::reportUnsavedPassword()
+{
+    if (unsavedPasswordReported_) {
+        return;
+    }
+    unsavedPasswordReported_ = true;
+    emit errorReported(ErrorCategory::System, ErrorSeverity::Warning,
+                       tr("Password not saved on this computer"),
+                       tr("r64u uses it until you quit, then you need to enter it again"));
 }
 
 SavedDeviceService::Identity SavedDeviceService::identityAt(const QString &host) const

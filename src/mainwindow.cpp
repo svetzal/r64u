@@ -299,6 +299,7 @@ void MainWindow::setupConnections()
     // errors come by way of the relocation coordinator, so the connection is not a source.
     errorHandler_->registerSource(relocationCoordinator_);
     errorHandler_->registerSource(services_->deviceDiscovery());
+    errorHandler_->registerSource(&savedDevice_);
     StreamingService *ss = viewPanel_->streamingService();
     errorHandler_->connectSources(
         nullptr, deviceConnection_->restClient(), remoteFileModel_, deviceConnection_->ftpClient(),

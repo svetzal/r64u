@@ -5,6 +5,7 @@
 #include "services/deviceconnectionmanager.h"
 #include "services/errorhandler.h"
 #include "services/errortypes.h"
+#include "services/irestclient.h"
 #include "services/playlistservice.h"
 #include "services/servicefactory.h"
 #include "services/statusmessageservice.h"
@@ -26,6 +27,7 @@
 #include <QApplication>
 #include <QHeaderView>
 #include <QLayout>
+#include <QLineEdit>
 #include <QMenu>
 #include <QMenuBar>
 #include <QSettings>
@@ -637,6 +639,29 @@ private slots:
 
         QCOMPARE(errorSpy.count(), 1);
         QCOMPARE(explore->currentDirectory(), QString("/USB0/MUSIC"));
+    }
+
+    // =========================================================================
+    // Device password — this test's credential store cannot save anything
+    // =========================================================================
+
+    void testPreferences_passwordThatCannotBeSaved_isStillUsedForTheDevice()
+    {
+        MainWindow window;
+        QTimer::singleShot(0, &window, [&window]() {
+            auto *dialog = window.findChild<PreferencesDialog *>();
+            dialog->findChild<QLineEdit *>("HostEdit")->setText("192.168.1.64");
+            dialog->findChild<QLineEdit *>("PasswordEdit")->setText("secret");
+            QMetaObject::invokeMethod(dialog, "onAccept");
+        });
+
+        QMetaObject::invokeMethod(&window, "onPreferences");  // returns once the dialog closes
+
+        auto *connection = window.findChild<DeviceConnectionManager *>();
+        QCOMPARE(connection->host(), QStringLiteral("192.168.1.64"));
+        QVERIFY(connection->restClient()->hasPassword());
+        const QString status = window.statusBar()->currentMessage();
+        QVERIFY2(status.contains("Password not saved"), qPrintable(status));
     }
 
     // =========================================================================

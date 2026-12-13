@@ -25,19 +25,34 @@ public:
     [[nodiscard]] bool storePassword(const QString &service, const QString &account,
                                      const QString &password) override
     {
+        if (!available_) {
+            return false;
+        }
+        if (password.isEmpty()) {
+            return deletePassword(service, account);
+        }
         store_[key(service, account)] = password;
         return true;
     }
 
     [[nodiscard]] QString retrievePassword(const QString &service, const QString &account) override
     {
-        return store_.value(key(service, account));
+        return available_ ? store_.value(key(service, account)) : QString();
     }
 
     [[nodiscard]] bool deletePassword(const QString &service, const QString &account) override
     {
-        return store_.remove(key(service, account)) > 0;
+        if (!available_) {
+            return false;
+        }
+        store_.remove(key(service, account));
+        return true;
     }
+
+    /**
+     * @brief Makes every operation fail, as without a keyring, or work again.
+     */
+    void mockSetAvailable(bool available) { available_ = available; }
 
     /**
      * @brief Clears all stored credentials.
@@ -56,6 +71,7 @@ private:
     }
 
     QHash<QString, QString> store_;
+    bool available_ = true;
 };
 
 #endif  // MOCKCREDENTIALSTORE_H

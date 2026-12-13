@@ -7,6 +7,7 @@
 #include "services/saveddeviceservice.h"
 
 #include <QSettings>
+#include <QSignalSpy>
 #include <QtTest>
 
 class TestSavedDeviceService : public QObject
@@ -59,6 +60,122 @@ private slots:
         device.setPassword(QString(), "secret");
 
         QCOMPARE(credentials.mockCount(), 0);
+    }
+
+    void testPassword_thatCannotBeSaved_isUsedUntilQuitting()
+    {
+        MockCredentialStore credentials;
+        credentials.mockSetAvailable(false);
+        {
+            SavedDeviceService device(&credentials);
+            device.setPassword(OldHost, "secret");
+            QCOMPARE(device.password(OldHost), QStringLiteral("secret"));
+            QVERIFY(device.password(NewHost).isEmpty());
+        }
+
+        const SavedDeviceService afterRestart(&credentials);
+        QVERIFY(afterRestart.password(OldHost).isEmpty());
+        QSettings settings;
+        settings.setFallbacksEnabled(false);  // leave out macOS's own settings
+        QVERIFY(settings.allKeys().isEmpty());
+    }
+
+    void testPassword_thatCannotBeSaved_isReportedOnceWithoutShowingIt()
+    {
+        MockCredentialStore credentials;
+        credentials.mockSetAvailable(false);
+        SavedDeviceService device(&credentials);
+        QSignalSpy errors(&device, &IErrorEmitter::errorReported);
+
+        device.setPassword(OldHost, "secret");
+        device.setPassword(OldHost, "secret");
+        device.setPassword(NewHost, "another");
+
+        QCOMPARE(errors.count(), 1);
+        QCOMPARE(errors.first().at(1).value<ErrorSeverity>(), ErrorSeverity::Warning);
+        for (const QVariant &argument : errors.first()) {
+            QVERIFY(!argument.toString().contains("secret"));
+        }
+    }
+
+    void testEmptyPassword_thatCannotBeSaved_isNotReported()
+    {
+        MockCredentialStore credentials;
+        credentials.mockSetAvailable(false);
+        SavedDeviceService device(&credentials);
+        QSignalSpy errors(&device, &IErrorEmitter::errorReported);
+
+        device.setPassword(OldHost, QString());
+
+        QCOMPARE(errors.count(), 0);
+    }
+
+    void testPassword_savedAfterAll_replacesTheRememberedOne()
+    {
+        MockCredentialStore credentials;
+        credentials.mockSetAvailable(false);
+        SavedDeviceService device(&credentials);
+        device.setPassword(OldHost, "remembered");
+
+        credentials.mockSetAvailable(true);
+        device.setPassword(OldHost, "saved");
+
+        QCOMPARE(device.password(OldHost), QStringLiteral("saved"));
+        QCOMPARE(credentials.retrievePassword("r64u", OldHost), QStringLiteral("saved"));
+    }
+
+    void testPassword_thatCannotReplaceTheSavedOne_isTheOneUsed()
+    {
+        MockCredentialStore credentials;
+        SavedDeviceService device(&credentials);
+        device.setPassword(OldHost, "saved");
+        credentials.mockSetAvailable(false);
+        device.setPassword(OldHost, "new");
+
+        credentials.mockSetAvailable(true);
+
+        QCOMPARE(device.password(OldHost), QStringLiteral("new"));
+    }
+
+    void testClearingThePassword_forgetsBothTheSavedAndTheRememberedOne()
+    {
+        MockCredentialStore credentials;
+        SavedDeviceService device(&credentials);
+        device.setPassword(OldHost, "saved");
+        credentials.mockSetAvailable(false);
+        device.setPassword(OldHost, "remembered");
+        credentials.mockSetAvailable(true);
+
+        device.setPassword(OldHost, QString());
+
+        QVERIFY(device.password(OldHost).isEmpty());
+        QCOMPARE(credentials.mockCount(), 0);
+    }
+
+    void testClearingThePassword_holdsEvenWhenTheStoreCannotForgetIt()
+    {
+        MockCredentialStore credentials;
+        SavedDeviceService device(&credentials);
+        device.setPassword(OldHost, "saved");
+        credentials.mockSetAvailable(false);
+        device.setPassword(OldHost, QString());
+
+        credentials.mockSetAvailable(true);
+
+        QVERIFY(device.password(OldHost).isEmpty());
+    }
+
+    void testMoveTo_takesAPasswordAlongThatCannotBeSaved()
+    {
+        MockCredentialStore credentials;
+        credentials.mockSetAvailable(false);
+        SavedDeviceService device(&credentials);
+        device.setHost(OldHost);
+        device.setPassword(OldHost, "secret");
+
+        device.moveTo(NewHost);
+
+        QCOMPARE(device.password(NewHost), QStringLiteral("secret"));
     }
 
     void testIdentity_belongsToTheAddressItWasSeenAt()

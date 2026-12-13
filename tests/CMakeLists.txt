@@ -797,7 +797,7 @@ endif()
 # SavedDeviceService tests - host, password and identity of the saved device
 add_executable(test_saveddeviceservice
     test_saveddeviceservice.cpp
-    ${CMAKE_SOURCE_DIR}/src/utils/logging.cpp
+    ${IERROREMITTER_SOURCES}
     ${CMAKE_SOURCE_DIR}/src/services/saveddeviceservice.cpp
 )
 
@@ -4267,6 +4267,8 @@ add_executable(test_mainwindow
     stubs/viewpanel_test_stubs.cpp
     stubs/errorsourceconnector_stub.cpp
     ${CMAKE_SOURCE_DIR}/src/utils/logging.cpp
+    # On every platform the store that saves nothing: tests keep out of the user's keychain
+    ${CMAKE_SOURCE_DIR}/src/services/platformkeychain_stub.cpp
     ${CMAKE_SOURCE_DIR}/src/mainwindow.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/preferencesdialog.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/configitemspanel.cpp
@@ -4413,16 +4415,6 @@ add_executable(test_mainwindow
     ${CMAKE_SOURCE_DIR}/src/services/gamebase64service.h
 )
 
-if(APPLE)
-    target_sources(test_mainwindow PRIVATE
-        ${CMAKE_SOURCE_DIR}/src/services/platformkeychain_mac.mm
-    )
-else()
-    target_sources(test_mainwindow PRIVATE
-        ${CMAKE_SOURCE_DIR}/src/services/platformkeychain_stub.cpp
-    )
-endif()
-
 target_include_directories(test_mainwindow PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_SOURCE_DIR}/src
@@ -4439,13 +4431,6 @@ target_link_libraries(test_mainwindow PRIVATE
     Qt6::Test
     ZLIB::ZLIB
 )
-
-if(APPLE)
-    target_link_libraries(test_mainwindow PRIVATE
-        "-framework Security"
-        "-framework Foundation"
-    )
-endif()
 
 add_test(NAME MainWindowTest COMMAND test_mainwindow)
 

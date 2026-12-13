@@ -188,6 +188,22 @@ private slots:
         QCOMPARE(savedDevice_.password("192.168.1.64"), QStringLiteral("secret"));
     }
 
+    void testReopening_keepsAPasswordThatCannotBeSaved()
+    {
+        MockCredentialStore lockedKeychain;
+        lockedKeychain.mockSetAvailable(false);
+        SavedDeviceService savedDevice(&lockedKeychain);
+        {
+            PreferencesDialog dialog(&savedDevice);
+            hostEdit(dialog)->setText("192.168.1.64");
+            passwordEdit(dialog)->setText("secret");
+            QMetaObject::invokeMethod(&dialog, "onAccept");
+        }
+
+        PreferencesDialog reopened(&savedDevice);
+        QCOMPARE(passwordEdit(reopened)->text(), QStringLiteral("secret"));
+    }
+
     void testLoadSettings_showsAnAddressThatChangedSince()
     {
         savedDevice_.setHost("192.168.1.64");
