@@ -208,7 +208,8 @@ This version automatically propagates to:
    ./build_test.sh
    ```
 
-3. **Update CHANGELOG.md** (if maintained)
+3. **Update CHANGELOG.md**: give the version its own `## [X.Y.Z] - date` section and
+   comparison link. The nightly puts that section on the GitHub release page.
 
 ### Creating a Release
 
