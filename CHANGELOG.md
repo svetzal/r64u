@@ -7,9 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed
-- Closing Preferences closes the Find Devices window with it; left open, it was out of sight and kept the whole app from taking clicks
-
 ## [0.14.0] - 2026-12-12
 
 ### Added
