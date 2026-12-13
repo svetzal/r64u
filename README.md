@@ -30,7 +30,7 @@ Available for:
 - **Type and play from your own keyboard** while watching the C64 in the View screen ([see below](#using-your-keyboard-as-the-c64s))
 - **Find devices** on your network, so you need not know their address, and follow your device when its address changes
 - **Test connection** to verify device connectivity before saving preferences
-- **Secure password storage** using macOS Keychain (Windows Credential Manager coming soon)
+- **Secure password storage** in the macOS Keychain, the Windows Credential Manager, or your Linux desktop's keyring (GNOME Keyring, KWallet or another Secret Service)
 
 ## Screenshots
 
@@ -50,6 +50,8 @@ Available for:
 4. Click **Test Connection** to verify connectivity
 5. Click **OK** to save (password is stored securely in your system keychain)
 6. Click **Connect** and enjoy!
+
+If r64u says that the password was not saved, it uses the password until you quit, and you need to enter it again the next time. On Linux this happens when no keyring is running or it stays locked.
 
 If **Find Devices...** does not list your device:
 
@@ -91,6 +93,8 @@ This needs a Commodore 64 Ultimate or Ultimate 64 with firmware that has the `ma
 - Qt 6.5+
 - CMake 3.21+
 - C++17 compiler
+- zlib
+- On Linux, libsecret and pkg-config (on Debian and Ubuntu: `sudo apt install libsecret-1-dev pkg-config`). Without them r64u still builds, with a warning, but does not save the device password; add `-DREQUIRE_LIBSECRET=ON` to make that an error instead
 
 ### Build
 ```bash
@@ -104,8 +108,6 @@ Features planned for future releases:
 - Disk image content browsing (view D64 contents without mounting)
 - SID metadata display (title, author from HVSC)
 - Drag and drop support
-- Windows Credential Manager integration for secure password storage
-- Linux Secret Service integration for secure password storage
 
 ## License
 

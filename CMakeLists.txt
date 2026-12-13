@@ -266,7 +266,6 @@ set(HEADERS
     src/services/transferservice.h
     src/services/errorhandler.h
     src/services/statusmessageservice.h
-    src/services/platformkeychain.h
     src/services/icredentialstore.h
     src/services/systemcredentialstore.h
     src/services/istreamcontrolservice.h
@@ -354,12 +353,36 @@ set(HEADERS
     src/ftp/folderoperationcoordinator.h
 )
 
-# Platform-specific credential storage
+# Where the device password is kept. A library of its own, so that the opt-in test of this
+# computer's credential store exercises exactly what the app uses.
+add_library(platformkeychain STATIC src/services/platformkeychain.h)
+target_include_directories(platformkeychain PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(platformkeychain PUBLIC Qt6::Core)
 if(APPLE)
-    list(APPEND SOURCES src/services/platformkeychain_mac.mm)
+    target_sources(platformkeychain PRIVATE src/services/platformkeychain_mac.mm)
+    target_link_libraries(platformkeychain PRIVATE
+        "-framework Security"
+        "-framework Foundation"
+    )
+elseif(WIN32)
+    target_sources(platformkeychain PRIVATE src/services/platformkeychain_win.cpp)
+    target_link_libraries(platformkeychain PRIVATE advapi32)
 else()
-    # Stub implementation for Windows/Linux (secure storage not yet implemented)
-    list(APPEND SOURCES src/services/platformkeychain_stub.cpp)
+    option(REQUIRE_LIBSECRET "Fail when libsecret is missing, instead of building without password storage" OFF)
+    find_package(PkgConfig)
+    if(PKG_CONFIG_FOUND)
+        pkg_check_modules(LIBSECRET IMPORTED_TARGET libsecret-1)
+    endif()
+    if(LIBSECRET_FOUND)
+        target_sources(platformkeychain PRIVATE src/services/platformkeychain_linux.cpp)
+        target_link_libraries(platformkeychain PRIVATE PkgConfig::LIBSECRET)
+    elseif(REQUIRE_LIBSECRET)
+        message(FATAL_ERROR "libsecret-1 was not found with pkg-config (Debian/Ubuntu: libsecret-1-dev pkg-config)")
+    else()
+        message(WARNING "libsecret-1 was not found with pkg-config, so r64u will not save device passwords. "
+            "Install it (Debian/Ubuntu: libsecret-1-dev pkg-config) and configure again.")
+        target_sources(platformkeychain PRIVATE src/services/platformkeychain_stub.cpp)
+    endif()
 endif()
 
 set(RESOURCES
@@ -418,6 +441,7 @@ target_include_directories(r64u PRIVATE
 )
 
 target_link_libraries(r64u PRIVATE
+    platformkeychain
     Qt6::Core
     Qt6::Gui
     Qt6::Widgets
@@ -426,14 +450,6 @@ target_link_libraries(r64u PRIVATE
     Qt6::Sql
     ZLIB::ZLIB
 )
-
-# Platform-specific libraries
-if(APPLE)
-    target_link_libraries(r64u PRIVATE
-        "-framework Security"
-        "-framework Foundation"
-    )
-endif()
 
 install(TARGETS r64u
     BUNDLE DESTINATION .

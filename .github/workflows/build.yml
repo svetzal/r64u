@@ -138,6 +138,7 @@ jobs:
             libfuse2t64 libxcb-cursor0 libxcb-icccm4 libxcb-image0 \
             libxcb-keysyms1 libxcb-render-util0 libxcb-shape0 \
             libasound2t64 libpulse0 \
+            libsecret-1-dev pkg-config \
             dpkg-dev fakeroot imagemagick
 
       - name: Install Windows dependencies (zlib)
@@ -165,9 +166,12 @@ jobs:
       - name: Configure CMake (Unix)
         if: runner.os != 'Windows'
         run: |
+          # REQUIRE_LIBSECRET only matters on Linux: a release must be able to
+          # save passwords, so stop here rather than build one that cannot.
           cmake -B build \
             -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }} \
-            -DCMAKE_INSTALL_PREFIX=/usr
+            -DCMAKE_INSTALL_PREFIX=/usr \
+            -DREQUIRE_LIBSECRET=ON
 
       - name: Configure CMake (Windows)
         if: runner.os == 'Windows'

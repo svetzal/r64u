@@ -818,6 +818,21 @@ if(BUILD_COVERAGE)
     add_dependencies(coverage coverage_saveddeviceservice)
 endif()
 
+# PlatformKeychain round trip - the real credential store of the computer it runs on.
+# Skips itself unless R64U_TEST_KEYCHAIN is set; see the test for how to use it.
+add_executable(test_platformkeychain
+    test_platformkeychain.cpp
+    ${CMAKE_SOURCE_DIR}/src/utils/logging.cpp
+)
+
+target_link_libraries(test_platformkeychain PRIVATE
+    platformkeychain
+    Qt6::Core
+    Qt6::Test
+)
+
+add_test(NAME PlatformKeychainTest COMMAND test_platformkeychain)
+
 # DeviceRelocationCoordinator tests - following the saved device to a new address
 add_executable(test_devicerelocationcoordinator
     test_devicerelocationcoordinator.cpp

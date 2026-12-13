@@ -48,6 +48,7 @@ cpack -G WIX -C Release    # Creates .msi installer
 ### Linux (.deb / .rpm)
 
 Prerequisites:
+- libsecret-1-dev and pkg-config (to save the device password; configure with `-DREQUIRE_LIBSECRET=ON` so that a package cannot be built without them)
 - dpkg-dev (for DEB)
 - rpm-build (for RPM)
 

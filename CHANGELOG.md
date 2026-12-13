@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - The drives on the Explore screen show a disk that was mounted or ejected outside r64u, such as from the Ultimate's own menu, within a few seconds, so it can be ejected from r64u; before, they stayed as they were until you clicked Refresh ([#8](https://github.com/svetzal/r64u/issues/8))
+- **A device with a network password works on Windows and Linux** - r64u now saves the password there, in the Windows Credential Manager or your Linux desktop's keyring (GNOME Keyring, KWallet or another Secret Service); before, it lost the password as soon as you closed Preferences and never sent it to the device ([#1](https://github.com/svetzal/r64u/issues/1))
+- When the password cannot be saved, on any computer, r64u says so and uses it until you quit, instead of silently going without it ([#1](https://github.com/svetzal/r64u/issues/1))
 
 ## [0.14.0] - 2026-12-12
 

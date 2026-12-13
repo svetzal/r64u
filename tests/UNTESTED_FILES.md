@@ -78,7 +78,8 @@ implementation on unsupported platforms.
 
 | File | Reason |
 |------|--------|
-| `src/services/credentialstore_stub.cpp` | Platform stub that returns `false`/`QString()` unconditionally. Contains no logic. |
+| `src/services/platformkeychain_stub.cpp` | Platform stub that returns `false`/`QString()` unconditionally. Contains no logic. |
+| `src/services/platformkeychain_mac.mm`, `_win.cpp`, `_linux.cpp` | Reach the computer's real credential store, so `tests/test_platformkeychain.cpp` skips itself in normal runs. To try it with your own, run `test_platformkeychain` with `R64U_TEST_KEYCHAIN=1`; it uses a service name of its own and cleans up. |
 | `src/ui/connectiontester.cpp` | Creates a live `C64URestClient`, calls `getInfo()`, and shows a `QMessageBox` on completion. Pure I/O shell with no testable core logic; the real behaviour tested via `DeviceConnectionTest`. |
 
 ---

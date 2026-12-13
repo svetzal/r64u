@@ -1,7 +1,7 @@
 #include "platformkeychain.h"
 
-// Stub implementation for platforms without native credential storage
-// Passwords will not be stored securely - falls back to no storage
+// For builds without a credential store: Linux without libsecret, and tests that must keep out of
+// the user's keychain. It stores nothing, so passwords last until r64u quits.
 
 bool PlatformKeychain::storePassword(const QString &service, const QString &account,
                                      const QString &password)
@@ -9,7 +9,6 @@ bool PlatformKeychain::storePassword(const QString &service, const QString &acco
     Q_UNUSED(service)
     Q_UNUSED(account)
     Q_UNUSED(password)
-    // Stub: passwords not stored on this platform yet
     return false;
 }
 
@@ -17,7 +16,6 @@ QString PlatformKeychain::retrievePassword(const QString &service, const QString
 {
     Q_UNUSED(service)
     Q_UNUSED(account)
-    // Stub: no password storage on this platform yet
     return QString();
 }
 
